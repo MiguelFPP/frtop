@@ -121,13 +121,15 @@ func run() error {
 	}
 	styles.Apply(theme)
 
-	// A missing /proc is not fatal: the table shows an actionable state instead.
+	// A missing /proc is not fatal: the tables show an actionable state instead.
 	var monitor ports.MonitorService
+	var system ports.SystemService
 	if service, err := procfs.New(""); err == nil {
 		monitor = service
+		system = service
 	}
 
-	deps := app.Deps{Config: cfg, Monitor: monitor, Keys: keys, Version: version}
+	deps := app.Deps{Config: cfg, Monitor: monitor, System: system, Keys: keys, Version: version}
 	if cfg.SavePath != "" {
 		deps.SaveSplit = func(width int, collapsed bool) error {
 			return config.SaveSplit(cfg.SavePath, width, collapsed)
