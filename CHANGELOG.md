@@ -9,12 +9,18 @@ proyecto usa [Versionado Semántico](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Módulo CPU (F03): pestaña `2 CPU` a pantalla completa con uso global, desglose
+  user/sys/iowait/idle, load average, tareas, histórico braille de 60 s,
+  sparkline por núcleo y top de programas por CPU.
+- Módulo de memoria (F03): pestaña `3 RAM` con usada/disponible, caché, buffers,
+  swap, histórico de 60 s, barra de composición y top de programas por RSS/swap.
+- Porcentaje de CPU por hilo en el detalle del proceso, calculado con el delta de
+  ticks entre snapshots y refrescado solo para el proceso seleccionado.
+- Atajos `1`–`6` para `Procesos`, `CPU`, `RAM`, `Listen`, `Conn` y `Todas`.
 - Vista de procesos agrupados por programa (F02): pestaña `1 Procesos` por
   defecto, grupos colapsados, expansión del árbol del padre, detalle del grupo o
   del proceso, hilos bajo demanda, cabecera de CPU/RAM, orden, filtro y señales
   solo sobre un proceso seleccionado.
-- Atajos `1` Procesos y `2`/`3`/`4` Listen/Conectadas/Todas; `enter`/`space`
-  expanden o contraen un grupo, `right` expande y `left` contrae.
 - Núcleo de datos del sistema (F01): CPU global y por núcleo, memoria, todos los
   procesos, hilos bajo demanda y agrupación por programa (ejecutable, intérprete,
   ruta o nombre).
