@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/MiguelFPP/frtop/main/scripts/install.sh | sh
 #
-#   sh install.sh --version v0.1.0 --dir "$HOME/bin"
+#   sh install.sh --version v0.2.0 --dir "$HOME/bin"
 #
 # Options:
 #   -v, --version <vX.Y.Z>  Version to install (default: latest release).
@@ -47,7 +47,7 @@ Opciones:
 
 Ejemplos:
   curl -fsSL https://raw.githubusercontent.com/MiguelFPP/frtop/main/scripts/install.sh | sh
-  sh install.sh --version v0.1.0 --dir "$HOME/bin"
+  sh install.sh --version v0.2.0 --dir "$HOME/bin"
   sudo frtop
 
 Nota: en Linux, atribuir el proceso dueño de cada puerto requiere ejecutar como

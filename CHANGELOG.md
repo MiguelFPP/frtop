@@ -5,7 +5,7 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) y el
 proyecto usa [Versionado Semántico](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-02
 
 ### Added
 
@@ -33,6 +33,8 @@ proyecto usa [Versionado Semántico](https://semver.org/spec/v2.0.0.html).
   procesos, hilos bajo demanda y agrupación por programa (ejecutable, intérprete,
   ruta o nombre).
 - `--dump-system` para volcar el snapshot del sistema en JSON sin arrancar la TUI.
+
+## [Unreleased]
 
 ## [0.1.0] - 2026-12-02
 
@@ -74,5 +76,6 @@ Base inicial de `frtop`, derivada de `tui-port` v0.2.0.
 - 182 tests y 7 fuzz tests sobre parsers de `/proc`, configuración, saneamiento y
   el flujo MVU, con fixtures en `t.TempDir()` y monitor falso para la UI.
 
-[Unreleased]: https://github.com/MiguelFPP/frtop/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/MiguelFPP/frtop/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/MiguelFPP/frtop/releases/tag/v0.2.0
 [0.1.0]: https://github.com/MiguelFPP/frtop/releases/tag/v0.1.0

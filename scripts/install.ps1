@@ -10,7 +10,7 @@
     irm https://raw.githubusercontent.com/MiguelFPP/frtop/main/scripts/install.ps1 | iex
 
 .EXAMPLE
-    .\install.ps1 -Version v0.1.0 -Dir C:\Tools\frtop
+    .\install.ps1 -Version v0.2.0 -Dir C:\Tools\frtop
 #>
 [CmdletBinding()]
 param(
@@ -53,7 +53,7 @@ Opciones:
 
 Ejemplos:
   irm https://raw.githubusercontent.com/MiguelFPP/frtop/main/scripts/install.ps1 | iex
-  .\install.ps1 -Version v0.1.0 -Dir C:\Tools\frtop
+  .\install.ps1 -Version v0.2.0 -Dir C:\Tools\frtop
 
 Nota: en Linux, atribuir el proceso dueño de cada puerto requiere ejecutar como
 root o con CAP_SYS_PTRACE; sin ese permiso solo se atribuyen tus propios

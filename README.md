@@ -6,7 +6,7 @@ el monitor de puertos de `tui-port` v0.2.0: lista los puertos ocupados, el
 proceso que los posee, su memoria residente y permite terminarlo con una tecla.
 La interfaz funciona con teclado y ratón.
 
-Estado actual: **v0.1.0 (base en evolución)**. Arquitectura hexagonal con MVU,
+Estado actual: **v0.2.0 (base en evolución)**. Arquitectura hexagonal con MVU,
 adaptador Linux sobre `/proc`, vista de procesos agrupados por programa, tabla
 de puertos con detalle del socket y del proceso, pestañas, orden, filtro, señales
 con guardas e identidad verificada, saneamiento de la salida, configuración JSON,
@@ -281,7 +281,7 @@ Opciones de `install.sh`:
 ```bash
 # Versión concreta y directorio propio
 curl -fsSL https://raw.githubusercontent.com/MiguelFPP/frtop/main/scripts/install.sh \
-  | sh -s -- --version v0.1.0 --dir "$HOME/bin"
+  | sh -s -- --version v0.2.0 --dir "$HOME/bin"
 
 # Sin verificar el checksum (no recomendado)
 curl -fsSL https://raw.githubusercontent.com/MiguelFPP/frtop/main/scripts/install.sh \
@@ -295,7 +295,7 @@ curl -fsSL https://raw.githubusercontent.com/MiguelFPP/frtop/main/scripts/instal
 | `--no-verify` | Omite la verificación del SHA-256 |
 | `-h`, `--help` | Muestra la ayuda |
 
-Opciones de `install.ps1`: `-Version v0.1.0`, `-Dir C:\Tools\frtop`,
+Opciones de `install.ps1`: `-Version v0.2.0`, `-Dir C:\Tools\frtop`,
 `-NoVerify` y `-Help`.
 
 - `install.sh` es POSIX `sh` y necesita `curl` o `wget`, más `tar`. Rechaza
@@ -331,7 +331,7 @@ se descargan desde la página de
 **incluye la versión**:
 
 ```bash
-version=0.1.0
+version=0.2.0
 base="https://github.com/MiguelFPP/frtop/releases/download/v${version}"
 
 curl -fLO "${base}/frtop_${version}_linux_amd64.tar.gz"
@@ -355,7 +355,7 @@ Cada archivo publicado incluye además `LICENSE`, `README.md`, `CHANGELOG.md`,
 go install github.com/MiguelFPP/frtop/cmd/frtop@latest
 ```
 
-Necesita Go 1.27.4 o superior. El binario resultante informa `frtop 0.1.0`
+Necesita Go 1.27.4 o superior. El binario resultante informa `frtop 0.2.0`
 sin commit, porque `go install` no inyecta ldflags.
 
 ### Con la cadena de Docker
@@ -382,12 +382,12 @@ cd frtop
 go build -trimpath -o frtop ./cmd/frtop
 ```
 
-Con `go build` sin ldflags, `--version` informa `frtop 0.1.0`. Para inyectar
+Con `go build` sin ldflags, `--version` informa `frtop 0.2.0`. Para inyectar
 la versión y el commit como hace GoReleaser:
 
 ```bash
 go build -trimpath \
-  -ldflags "-s -w -X main.version=0.1.0 -X main.commit=$(git rev-parse --short HEAD)" \
+  -ldflags "-s -w -X main.version=0.2.0 -X main.commit=$(git rev-parse --short HEAD)" \
   -o frtop ./cmd/frtop
 ```
 
@@ -416,7 +416,7 @@ sobre el proceso que se quiera cerrar.
 
 | Flag | Default | Descripción |
 | :--- | :--- | :--- |
-| `--version` | — | Imprime `frtop 0.1.0` (en releases añade el commit) y sale con código 0 |
+| `--version` | — | Imprime `frtop 0.2.0` (en releases añade el commit) y sale con código 0 |
 | `--list-themes` | — | Lista los temas y marca el default; no lee el archivo de configuración |
 | `--list-keys` | — | Lista acción, scope, teclas efectivas y si son configurables o fijas (TSV) |
 | `--dump-system` | — | Imprime un snapshot JSON de CPU, memoria, procesos y grupos; no lee la configuración ni arranca la TUI, pero acepta `--group-by` |
@@ -713,8 +713,8 @@ El release lo dispara un tag `v*`:
 
 ```bash
 # el usuario crea el tag; .github/workflows/release.yml publica
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 `.github/workflows/release.yml` instala Go 1.27.4 desde `go.mod` y ejecuta
