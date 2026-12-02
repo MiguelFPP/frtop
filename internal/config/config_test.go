@@ -1029,3 +1029,16 @@ func TestSaveSplitRejectsInvalidArgs(t *testing.T) {
 		}
 	})
 }
+
+func TestParseDumpSystem(t *testing.T) {
+	cfg, err := Parse([]string{"--dump-system"}, func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if !cfg.DumpSystem {
+		t.Error("DumpSystem = false, want true")
+	}
+	if cfg.ConfigPath != "" || cfg.SavePath != "" || cfg.Theme != "" {
+		t.Errorf("Config = %+v, want the dump to ignore the file and theme", cfg)
+	}
+}

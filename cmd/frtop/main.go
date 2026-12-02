@@ -1,17 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/MiguelFPP/frtop/internal/adapters/procfs"
 	"github.com/MiguelFPP/frtop/internal/config"
+	"github.com/MiguelFPP/frtop/internal/domain"
 	"github.com/MiguelFPP/frtop/internal/ports"
 	"github.com/MiguelFPP/frtop/internal/tui/app"
 	"github.com/MiguelFPP/frtop/internal/tui/keymap"
@@ -82,6 +85,23 @@ func run() error {
 		}
 
 		return nil
+	}
+
+	if cfg.DumpSystem {
+		service, err := procfs.New("")
+		if err != nil {
+			return err
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		snapshot, err := service.SystemSnapshot(ctx)
+		if err != nil {
+			return fmt.Errorf("leer el sistema: %w", err)
+		}
+
+		return printSystem(os.Stdout, snapshot)
 	}
 
 	keys, err := keymap.Default().Apply(cfg.Keys)
@@ -210,6 +230,21 @@ func printConfig(w io.Writer, cfg config.Config) error {
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(out); err != nil {
 		return fmt.Errorf("imprimir la configuración: %w", err)
+	}
+
+	return nil
+}
+
+// printSystem writes one system snapshot as indented JSON.
+func printSystem(w io.Writer, snapshot domain.SystemSnapshot) error {
+	if w == nil {
+		w = io.Discard
+	}
+
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(snapshot); err != nil {
+		return fmt.Errorf("imprimir el sistema: %w", err)
 	}
 
 	return nil
