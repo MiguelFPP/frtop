@@ -13,7 +13,9 @@ import (
 	"github.com/MiguelFPP/frtop/internal/config"
 	"github.com/MiguelFPP/frtop/internal/domain"
 	"github.com/MiguelFPP/frtop/internal/ports"
+	"github.com/MiguelFPP/frtop/internal/tui/components/cpupanel"
 	"github.com/MiguelFPP/frtop/internal/tui/components/inspector"
+	"github.com/MiguelFPP/frtop/internal/tui/components/mempanel"
 	"github.com/MiguelFPP/frtop/internal/tui/components/porttable"
 	"github.com/MiguelFPP/frtop/internal/tui/components/processdetail"
 	"github.com/MiguelFPP/frtop/internal/tui/components/processtable"
@@ -50,19 +52,23 @@ type Tab uint8
 
 const (
 	ProcessesTab Tab = iota
+	CPUTab
+	MemoryTab
 	ListenTab
 	ConnectedTab
 	AllTab
 
-	tabCount = 4
+	tabCount = 6
 )
 
 // tabLabels are the rendered labels, shared by the tab row and its hit-testing.
 var tabLabels = [tabCount]string{
 	ProcessesTab: " 1 Procesos ",
-	ListenTab:    " 2 Listen ",
-	ConnectedTab: " 3 Conectadas ",
-	AllTab:       " 4 Todas ",
+	CPUTab:       " 2 CPU ",
+	MemoryTab:    " 3 RAM ",
+	ListenTab:    " 4 Listen ",
+	ConnectedTab: " 5 Conn ",
+	AllTab:       " 6 Todas ",
 }
 
 func (t Tab) String() string {
@@ -76,6 +82,31 @@ func (t Tab) String() string {
 // IsProcesses reports whether the tab shows the process table.
 func (t Tab) IsProcesses() bool {
 	return t == ProcessesTab
+}
+
+// IsCPU reports whether the tab shows the dedicated CPU module.
+func (t Tab) IsCPU() bool {
+	return t == CPUTab
+}
+
+// IsMemory reports whether the tab shows the dedicated memory module.
+func (t Tab) IsMemory() bool {
+	return t == MemoryTab
+}
+
+// IsSystem reports whether the tab is one of the dedicated system modules.
+func (t Tab) IsSystem() bool {
+	return t.IsCPU() || t.IsMemory()
+}
+
+// IsPorts reports whether the tab shows the socket table.
+func (t Tab) IsPorts() bool {
+	return t == ListenTab || t == ConnectedTab || t == AllTab
+}
+
+// IsFullWidth reports whether the tab uses the whole body, without a split.
+func (t Tab) IsFullWidth() bool {
+	return t.IsSystem()
 }
 
 // Scope is the filter the tab applies to the socket table.
@@ -121,6 +152,8 @@ type Model struct {
 	detail        inspector.Model
 	processes     processtable.Model
 	processDetail processdetail.Model
+	cpu           cpupanel.Model
+	mem           mempanel.Model
 
 	tab   Tab
 	focus Focus
@@ -176,6 +209,8 @@ func New(deps Deps) Model {
 		detail:             inspector.New(keys),
 		processes:          processtable.New(processtable.Deps{System: deps.System, Monitor: deps.Monitor, Keys: keys}),
 		processDetail:      processdetail.New(keys, deps.System),
+		cpu:                cpupanel.New(),
+		mem:                mempanel.New(),
 		tab:                ProcessesTab,
 		focus:              FocusTable,
 		width:              defaultWidth,
@@ -242,6 +277,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, cmd)
 		m.processes, cmd = m.processes.Update(msg)
 		cmds = append(cmds, cmd)
+		m.cpu.SetData(m.processes.Snapshot(), m.processes.CPUReport())
+		m.cpu.SetError(m.processes.Err())
+		m.mem.SetData(m.processes.Snapshot())
+		m.mem.SetError(m.processes.Err())
 		m.detail, cmd = m.detail.Update(msg)
 		cmds = append(cmds, cmd)
 		m.processDetail, cmd = m.processDetail.Update(msg)
@@ -302,12 +341,16 @@ func (m *Model) syncSelection() tea.Cmd {
 		selection := m.processes.Selection()
 
 		return m.processDetail.SetData(processdetail.Data{
-			Group:     selection.Group,
-			Process:   selection.Process,
-			IsProcess: selection.IsProcess,
-			OK:        selection.OK,
-			Report:    m.processes.CPUReport(),
+			Group:      selection.Group,
+			Process:    selection.Process,
+			IsProcess:  selection.IsProcess,
+			OK:         selection.OK,
+			Report:     m.processes.CPUReport(),
+			SnapshotAt: m.processes.Snapshot().TakenAt,
 		})
+	}
+	if !m.tab.IsPorts() {
+		return nil
 	}
 
 	socket, process, siblings, ok := m.table.Selection()
@@ -373,6 +416,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, false
 	case keymap.ActionTabProcesses:
 		return m.setTab(ProcessesTab), false
+	case keymap.ActionTabCPU:
+		return m.setTab(CPUTab), false
+	case keymap.ActionTabMemory:
+		return m.setTab(MemoryTab), false
 	case keymap.ActionTabListen:
 		return m.setTab(ListenTab), false
 	case keymap.ActionTabConnected:
@@ -380,12 +427,28 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case keymap.ActionTabAll:
 		return m.setTab(AllTab), false
 	case keymap.ActionToggleInspector:
+		if m.tab.IsFullWidth() {
+			return nil, false
+		}
+
 		return m.toggleInspector(), false
 	case keymap.ActionSplitShrink:
+		if m.tab.IsFullWidth() {
+			return nil, false
+		}
+
 		return m.resizeSplit(-splitStep), false
 	case keymap.ActionSplitGrow:
+		if m.tab.IsFullWidth() {
+			return nil, false
+		}
+
 		return m.resizeSplit(splitStep), false
 	case keymap.ActionFocusNext, keymap.ActionFocusPrev:
+		if m.tab.IsFullWidth() {
+			return nil, false
+		}
+
 		m.toggleFocus()
 
 		return nil, false
@@ -396,6 +459,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 
 // forwardKey sends a key to the panel that owns the focus.
 func (m *Model) forwardKey(msg tea.KeyPressMsg) tea.Cmd {
+	if m.tab.IsFullWidth() {
+		return nil
+	}
+
 	if m.focus == FocusInspector && !m.inspectorCollapsed {
 		if m.tab.IsProcesses() {
 			next, cmd := m.processDetail.Update(msg)
@@ -428,6 +495,9 @@ func (m Model) capturesInput() bool {
 	if m.tab.IsProcesses() {
 		return m.processes.CapturesInput()
 	}
+	if m.tab.IsFullWidth() {
+		return false
+	}
 
 	return m.table.CapturesInput()
 }
@@ -449,6 +519,10 @@ func (m *Model) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 
 	if m.onCollapse(msg.X, msg.Y) {
 		return m.toggleInspector() // the button mirrors the toggle key and never moves the selection
+	}
+
+	if m.tab.IsFullWidth() {
+		return nil // the system modules have no selectable rows
 	}
 
 	if splitter {
@@ -551,7 +625,7 @@ func (m Model) onCollapse(x, y int) bool {
 
 // handleWheel sends the wheel to the panel under the cursor, not to the focused one.
 func (m *Model) handleWheel(msg tea.MouseWheelMsg) tea.Cmd {
-	if m.help || m.configOpen {
+	if m.help || m.configOpen || m.tab.IsFullWidth() {
 		return nil
 	}
 
@@ -622,7 +696,7 @@ func (m *Model) setTab(tab Tab) tea.Cmd {
 	}
 
 	m.tab = tab
-	if !tab.IsProcesses() {
+	if tab.IsPorts() {
 		m.table.SetScope(tab.Scope())
 	}
 	m.focus = FocusTable
@@ -690,7 +764,7 @@ func (m *Model) resizeSplit(delta int) tea.Cmd {
 // canSplit reports whether the layout shows the draggable divider and leaves the
 // inspector its minimum content width.
 func (m Model) canSplit() bool {
-	if m.inspectorCollapsed {
+	if m.inspectorCollapsed || m.tab.IsFullWidth() {
 		return false
 	}
 
@@ -702,7 +776,7 @@ func (m Model) canSplit() bool {
 
 // tableWidthNow returns the outer width of the table, or the full width while the pane is collapsed.
 func (m Model) tableWidthNow(width int) int {
-	if m.inspectorCollapsed {
+	if m.inspectorCollapsed || m.tab.IsFullWidth() {
 		return width
 	}
 
@@ -759,7 +833,7 @@ func (m *Model) syncToast() tea.Cmd {
 
 // currentError returns the first active error of the active view.
 func (m Model) currentError() error {
-	if m.tab.IsProcesses() {
+	if m.tab.IsProcesses() || m.tab.IsFullWidth() {
 		return m.processes.Err()
 	}
 
@@ -768,7 +842,7 @@ func (m Model) currentError() error {
 
 // loading reports whether the active view is still reading.
 func (m Model) loading() bool {
-	if m.tab.IsProcesses() {
+	if m.tab.IsProcesses() || m.tab.IsFullWidth() {
 		return m.processes.Loading()
 	}
 

@@ -33,6 +33,8 @@ const (
 	ActionHelp            Action = "help"
 	ActionConfig          Action = "config"
 	ActionTabProcesses    Action = "tab_processes"
+	ActionTabCPU          Action = "tab_cpu"
+	ActionTabMemory       Action = "tab_memory"
 	ActionTabListen       Action = "tab_listen"
 	ActionTabConnected    Action = "tab_connected"
 	ActionTabAll          Action = "tab_all"
@@ -232,9 +234,11 @@ var catalog = []Binding{
 	{Action: ActionHelp, Scope: ScopeRoot, Keys: []string{"?"}, Desc: "abrir la ayuda", Configurable: true},
 	{Action: ActionConfig, Scope: ScopeRoot, Keys: []string{","}, Desc: "ver la configuración", Configurable: true},
 	{Action: ActionTabProcesses, Scope: ScopeRoot, Keys: []string{"1"}, Desc: "pestaña de procesos", Configurable: true},
-	{Action: ActionTabListen, Scope: ScopeRoot, Keys: []string{"2"}, Desc: "pestaña de puertos a la escucha", Configurable: true},
-	{Action: ActionTabConnected, Scope: ScopeRoot, Keys: []string{"3"}, Desc: "pestaña de conexiones", Configurable: true},
-	{Action: ActionTabAll, Scope: ScopeRoot, Keys: []string{"4"}, Desc: "pestaña con todos los sockets", Configurable: true},
+	{Action: ActionTabCPU, Scope: ScopeRoot, Keys: []string{"2"}, Desc: "pestaña de CPU", Configurable: true},
+	{Action: ActionTabMemory, Scope: ScopeRoot, Keys: []string{"3"}, Desc: "pestaña de memoria", Configurable: true},
+	{Action: ActionTabListen, Scope: ScopeRoot, Keys: []string{"4"}, Desc: "pestaña de puertos a la escucha", Configurable: true},
+	{Action: ActionTabConnected, Scope: ScopeRoot, Keys: []string{"5"}, Desc: "pestaña de conexiones", Configurable: true},
+	{Action: ActionTabAll, Scope: ScopeRoot, Keys: []string{"6"}, Desc: "pestaña con todos los sockets", Configurable: true},
 	{Action: ActionFocusNext, Scope: ScopeRoot, Keys: []string{"tab"}, Desc: "siguiente panel", Configurable: true},
 	{Action: ActionFocusPrev, Scope: ScopeRoot, Keys: []string{"shift+tab"}, Desc: "panel anterior", Configurable: true},
 	{Action: ActionToggleInspector, Scope: ScopeRoot, Keys: []string{"f2"}, Desc: "minimizar o mostrar el detalle", Configurable: true},

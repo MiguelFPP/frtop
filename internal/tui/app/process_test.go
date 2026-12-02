@@ -61,6 +61,141 @@ func loadSystemOnce(t *testing.T, m Model) Model {
 	return applyMsg(t, m, batch[0]())
 }
 
+type sequenceSystem struct {
+	snapshot domain.SystemSnapshot
+	samples  [][]domain.ThreadInfo
+	calls    int
+}
+
+func (s *sequenceSystem) SystemSnapshot(context.Context) (domain.SystemSnapshot, error) {
+	return s.snapshot, nil
+}
+
+func (s *sequenceSystem) Threads(context.Context, domain.ProcessRef) ([]domain.ThreadInfo, error) {
+	if len(s.samples) == 0 {
+		return nil, nil
+	}
+
+	index := min(s.calls, len(s.samples)-1)
+	s.calls++
+
+	return s.samples[index], nil
+}
+
+func feed(t *testing.T, m Model, msg tea.Msg) Model {
+	t.Helper()
+
+	next, cmd := m.Update(msg)
+	model, ok := next.(Model)
+	if !ok {
+		t.Fatalf("Update returned %T, want app.Model", next)
+	}
+
+	return drain(t, model, cmd)
+}
+
+func loadSystemStep(t *testing.T, m Model) Model {
+	t.Helper()
+
+	batch, ok := m.processes.Init()().(tea.BatchMsg)
+	if !ok || len(batch) == 0 {
+		t.Fatal("processes.Init() did not return the load batch")
+	}
+
+	return feed(t, m, batch[0]())
+}
+
+func TestThreadCPUPercentIntegration(t *testing.T) {
+	t.Parallel()
+
+	system := &sequenceSystem{
+		snapshot: processSnapshot(time.Unix(1, 0), 0),
+		samples: [][]domain.ThreadInfo{
+			{{TID: 100, Name: "chrome", State: domain.ProcessRunning, StartTicks: 10, CPUTicks: 100}},
+			{{TID: 100, Name: "chrome", State: domain.ProcessRunning, StartTicks: 10, CPUTicks: 300}},
+		},
+	}
+
+	deps := testDeps()
+	deps.System = system
+	deps.Monitor = staticMonitor{snapshot: twoPorts()}
+
+	m := New(deps)
+	m = loadSystemStep(t, m)
+
+	system.snapshot = processSnapshot(time.Unix(2, 0), 200)
+	m = loadSystemStep(t, m)
+
+	m = update(t, m, key(tea.KeyEnter))
+	m, cmd := press(t, m, typed('j'))
+	m = drain(t, m, cmd)
+
+	if !strings.Contains(m.View().Content, "hilos (1)") {
+		t.Fatalf("the first thread sample is missing:\n%s", m.View().Content)
+	}
+
+	system.snapshot = processSnapshot(time.Unix(3, 0), 400)
+	m = loadSystemStep(t, m)
+
+	view := m.View().Content
+	if !strings.Contains(view, "cpu 100.0%") {
+		t.Errorf("the per-thread percentage is missing:\n%s", view)
+	}
+}
+
+func TestSystemModulesIntegration(t *testing.T) {
+	t.Parallel()
+
+	system := &staticSystem{snapshot: processSnapshot(time.Unix(1, 0), 0)}
+	deps := testDeps()
+	deps.System = system
+	deps.Monitor = staticMonitor{snapshot: twoPorts()}
+
+	m := New(deps)
+	m = loadSystemOnce(t, m)
+
+	system.snapshot = processSnapshot(time.Unix(2, 0), 200)
+	m = loadSystemOnce(t, m)
+	m = update(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	m = update(t, m, typed('2'))
+	cpuView := m.View().Content
+	for _, want := range []string{"CPU", "global", "núcleos", "historial", "top programas", "chrome", "? ayuda", ", config"} {
+		if !strings.Contains(cpuView, want) {
+			t.Errorf("CPU view lacks %q:\n%s", want, cpuView)
+		}
+	}
+	checkRenderWidth(t, cpuView, 30, 100)
+
+	m = update(t, m, typed('3'))
+	memView := m.View().Content
+	for _, want := range []string{"Memoria", "usada", "composición", "swap", "top programas por rss", "chrome"} {
+		if !strings.Contains(memView, want) {
+			t.Errorf("memory view lacks %q:\n%s", want, memView)
+		}
+	}
+	checkRenderWidth(t, memView, 30, 100)
+
+	m = update(t, m, typed('1'))
+	if m.Tab() != ProcessesTab {
+		t.Errorf("Tab() = %v after 1, want processes", m.Tab())
+	}
+}
+
+func checkRenderWidth(t *testing.T, content string, height, width int) {
+	t.Helper()
+
+	lines := strings.Split(content, "\n")
+	if len(lines) != height {
+		t.Fatalf("render = %d lines, want %d", len(lines), height)
+	}
+	for index, line := range lines {
+		if got := lipgloss.Width(line); got > width {
+			t.Errorf("line %d = %d cells, want <= %d", index, got, width)
+		}
+	}
+}
+
 func TestProcessViewIntegration(t *testing.T) {
 	t.Parallel()
 
