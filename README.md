@@ -17,7 +17,8 @@ La fase F01 añadió el núcleo de datos del sistema (CPU, memoria, todos los
 procesos e hilos agrupados por programa); la fase F02 añadió la vista de procesos
 con grupos colapsados, árbol del padre e hilos bajo demanda; la fase F03 añade
 los módulos dedicados de CPU y memoria con histórico y gráficas, y el porcentaje
-de CPU por hilo.
+de CPU por hilo. La fase F04 añade PSS/memoria compartida bajo demanda, tasas de
+I/O por proceso y agrupación configurable (`exe`, `name` o `cgroup`).
 
 ## Alcance de esta base
 
@@ -43,11 +44,12 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
   y status bar con totales, foco y atajos. Los paneles no dibujan marcos: se
   separan con un divisor de una celda y la selección ocupa la fila completa con
   el marcador `▏`.
-- **Vista de procesos (F02):** pestaña `1 Procesos` por defecto. Agrupa por
-  programa (ejecutable, intérprete, ruta o nombre), muestra CPU, RAM, swap e
-  hilos por grupo y despliega el árbol del padre solo al expandir el grupo. El
-  detalle enseña el árbol completo del grupo o los datos del proceso y sus
-  hilos. Tiene orden (`cpu` → `rss` → `nombre` → `procesos`) y filtro.
+- **Vista de procesos (F02/F04):** pestaña `1 Procesos` por defecto. Agrupa por
+  programa según la estrategia configurada (`exe` con refinamiento de intérprete,
+  `name` o `cgroup`), muestra CPU, RAM, swap, I/O e hilos por grupo y despliega
+  el árbol del padre solo al expandir el grupo. El detalle enseña el árbol
+  completo del grupo o los datos del proceso, sus hilos y su memoria PSS. Tiene
+  orden (`cpu` → `rss` → `nombre` → `procesos`) y filtro.
 - **Módulo CPU (F03):** pestaña `2 CPU` a pantalla completa con uso global,
   desglose user/sys/iowait/idle, load average, tareas, histórico de 60 s en una
   gráfica braille, una sparkline por núcleo y el top de programas por CPU.
@@ -80,8 +82,17 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
   procesos solo se permite sobre un proceso seleccionado; un grupo nunca envía
   señales.
 - **Detalle de procesos:** al seleccionar un grupo se ve su árbol (raíz → hijos)
-  con CPU, RSS e hilos; al seleccionar un proceso, sus datos y la lista de hilos
-  con el porcentaje de CPU de cada uno, refrescada con el snapshot del sistema.
+  con CPU, RSS, I/O e hilos; al seleccionar un proceso, sus datos, la lista de
+  hilos con el porcentaje de CPU de cada uno y su memoria PSS/privada/compartida,
+  refrescados con el snapshot del sistema.
+- **PSS y memoria compartida (F04):** `/proc/<pid>/smaps_rollup` se lee solo para
+  el proceso seleccionado, porque el kernel recorre sus tablas de páginas. El
+  detalle distingue PSS, privada (USS), compartida y swap; sin permisos muestra
+  un aviso en vez de un cero engañoso.
+- **I/O por proceso (F04):** `/proc/<pid>/io` aporta los contadores acumulados de
+  lectura y escritura; la UI calcula la tasa por delta y la muestra en la columna
+  `I/O/s`, en el grupo y en el detalle. Los procesos de otros usuarios sin
+  permiso quedan como `—`.
 - **Salida saneada:** los nombres, usuarios, cmdlines, filtros, rutas y errores
   que vienen de `/proc` o de la configuración se neutralizan antes de
   renderizarse; una secuencia de control no llega a la terminal.
@@ -94,14 +105,14 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
   juntos.
 - **Avisos flotantes:** los errores y confirmaciones aparecen como toast en la
   esquina inferior derecha, sin desplazar el layout.
-- **Configuración JSON:** tema, ancho de la tabla, detalle minimizado y
-  overrides de teclas, con `--print-config` e `--init-config`.
+- **Configuración JSON:** tema, agrupación, ancho de la tabla, detalle
+  minimizado y overrides de teclas, con `--print-config` e `--init-config`.
 - **Refresco de 1 s:** ticker permanente con una sola lectura en vuelo; una
   respuesta tardía se descarta y un fallo conserva el último snapshot bueno.
 - **Escaneos acotados:** límites de dominio para sockets, procesos, descriptores
   por proceso, cmdline y tamaño de cada tabla de `/proc/net`.
 
-## Sistema, procesos y módulos (F01–F03)
+## Sistema, procesos y módulos (F01–F04)
 
 La capa de datos vive en `domain`, el puerto `ports.SystemService` y el adaptador
 `procfs`. La vista de procesos y los módulos de CPU y memoria la consumen a
@@ -117,15 +128,22 @@ snapshot en JSON.
   módulo de memoria añade una gráfica de 60 muestras y la composición
   usada/caché/buffers/libre.
 - Todos los procesos del host, no solo los dueños de un socket, con estado,
-  RSS, swap, hilos, `exe`, cgroup y ticks de CPU.
-- Agrupación por programa: ejecutable; para intérpretes (`node`, `python`,
-  `java`, shells) el script o `.jar`; y fallback a ruta o nombre. Los hilos del
-  kernel se marcan y se ocultan en la tabla.
+  RSS, swap, hilos, `exe`, cgroup, ticks de CPU y contadores de I/O.
+- Agrupación por programa según `group_by`: ejecutable con refinamiento de
+  intérprete (`exe`, default); nombre del kernel (`name`); o cgroup (`cgroup`).
+  En los dos últimos la etiqueta y el detalle del grupo muestran el criterio. Los
+  hilos del kernel se marcan y se ocultan en la tabla.
 - La tabla arranca con los grupos colapsados; `enter`/`space`/`right` expanden y
   `left` contrae. El detalle muestra el árbol del padre o los datos del proceso.
+- I/O acumulada de `/proc/<pid>/io` (`read_bytes`/`write_bytes`) y tasa calculada
+  por delta de tiempo entre snapshots. La tasa de un grupo suma la de sus
+  miembros con I/O legible; los contadores sin permiso no inventan ceros.
+- PSS, memoria privada (USS), compartida y swap de `/proc/<pid>/smaps_rollup`,
+  solo del proceso seleccionado y una vez por snapshot.
 - Hilos bajo demanda del proceso seleccionado, con un tope de 2048. El detalle
-  relee la lista en cada snapshot y calcula el porcentaje de CPU por hilo con el
-  delta de ticks; la primera muestra no tiene delta y se muestra `—`.
+  relee la lista y la memoria del proceso en cada snapshot y calcula el
+  porcentaje de CPU por hilo con el delta de ticks; la primera muestra no tiene
+  delta y se muestra `—`.
 - El histórico es un ring buffer de la UI: 60 muestras de 1 s por serie. No
   viaja en el dominio ni se persiste.
 
@@ -150,6 +168,10 @@ es la misma comprobación del kernel).
 Los sockets sin dueño resuelto aparecen con `?` en `PROCESO`, `-` en `RSS` y,
 en el detalle, con el aviso `uid N · ejecuta como root para ver todos los
 procesos`.
+
+`/proc/<pid>/io` y `/proc/<pid>/smaps_rollup` usan la misma comprobación de
+ptrace: sin privilegios solo se leen los procesos propios. La tabla y el detalle
+muestran `—` o un aviso de permisos para el resto, sin tratarlo como cero.
 
 Dentro de un contenedor el binario solo ve el espacio de nombres de red y de
 procesos del contenedor. El perfil `host` de Compose comparte ambos con el host
@@ -379,6 +401,8 @@ El desarrollo del proyecto, en cambio, no usa Go del host: ver
 sudo ./frtop                  # root: todos los sockets con su dueño
 ./frtop --theme dracula
 FRTOP_THEME=gruvbox-dark ./frtop
+./frtop --group-by cgroup
+FRTOP_GROUP_BY=name ./frtop
 ./frtop --list-keys
 ./frtop --config ~/.config/frtop/config.json
 ```
@@ -395,15 +419,17 @@ sobre el proceso que se quiera cerrar.
 | `--version` | — | Imprime `frtop 0.1.0` (en releases añade el commit) y sale con código 0 |
 | `--list-themes` | — | Lista los temas y marca el default; no lee el archivo de configuración |
 | `--list-keys` | — | Lista acción, scope, teclas efectivas y si son configurables o fijas (TSV) |
-| `--dump-system` | — | Imprime un snapshot JSON de CPU, memoria, procesos y grupos; no lee la configuración ni arranca la TUI |
+| `--dump-system` | — | Imprime un snapshot JSON de CPU, memoria, procesos y grupos; no lee la configuración ni arranca la TUI, pero acepta `--group-by` |
 | `--config FILE` | `$XDG_CONFIG_HOME/frtop/config.json` | Archivo JSON; si se indica explícitamente debe existir |
 | `--theme NAME` | `tokyonight-night` | Tema de color; un nombre fuera del catálogo es un error que lista los válidos |
+| `--group-by NAME` | `exe` | Agrupación de procesos: `exe`, `name` o `cgroup`; un valor fuera de la lista es un error |
 | `--init-config` | — | Escribe el archivo base en la ruta resuelta, imprime la ruta y sale |
 | `--force` | — | Permite sobrescribir con `--init-config` |
 | `--print-config` | — | Imprime la configuración resuelta en JSON y sale |
 
-Variables de entorno: `FRTOP_CONFIG` (ruta del archivo) y `FRTOP_THEME`
-(tema). La precedencia es **flags > env > archivo > defaults**.
+Variables de entorno: `FRTOP_CONFIG` (ruta del archivo), `FRTOP_THEME` (tema) y
+`FRTOP_GROUP_BY` (agrupación). La precedencia es **flags > env > archivo >
+defaults**.
 
 `--help` muestra el uso. Los errores de validación se imprimen en `stderr` y el
 proceso termina con código 1. `--version` y los `--list-*` no validan el archivo
@@ -417,6 +443,7 @@ que la TUI.
 | :--- | :--- | :--- | :--- | :--- |
 | Ruta del archivo | `--config FILE` | `FRTOP_CONFIG` | — | `os.UserConfigDir()/frtop/config.json` |
 | Tema | `--theme NAME` | `FRTOP_THEME` | `theme` | `tokyonight-night` |
+| Agrupación | `--group-by NAME` | `FRTOP_GROUP_BY` | `group_by` | `exe` |
 | Ancho de la tabla | — | — | `split_width` | `0` (automático, 62 % del ancho) |
 | Detalle minimizado | — | — | `split_collapsed` | `false` |
 | Atajos | — | — | `keys` | defaults del registro |
@@ -427,14 +454,18 @@ que la TUI.
   objeto, `null` en una lista de teclas o más de 1 MiB producen error en
   `stderr` (código 1).
 - `split_width` negativo es un error; `0` significa automático.
+- `group_by` solo acepta `exe`, `name` o `cgroup`; un valor desconocido aborta el
+  arranque. Un proceso sin cgroup cae al ejecutable cuando la estrategia es
+  `cgroup`.
 - Las escrituras son atómicas y con permisos `0600`; un `split_width` cambiado
-  conserva el tema y los overrides del archivo, y crea el archivo y sus
-  directorios si no existían.
+  conserva el tema, la agrupación y los overrides del archivo, y crea el archivo
+  y sus directorios si no existían.
 - No hay recarga en caliente: reinicia la TUI para aplicar los cambios.
 
 ```json
 {
   "theme": "catppuccin-mocha",
+  "group_by": "name",
   "split_width": 44,
   "split_collapsed": false,
   "keys": {
@@ -490,16 +521,16 @@ frtop --print-config             # imprime la configuración resuelta
 ```
 
 `--init-config` escribe un documento válido mínimo (`theme: tokyonight-night`,
-`split_width: 0`, `split_collapsed: false`, `keys: {}`), crea los directorios
-intermedios, no sobrescribe sin `--force` e imprime la ruta final en `stdout`.
-`--print-config` imprime `config_path`, `theme`, `split_width`,
-`split_collapsed` y `keys` sin arrancar la TUI.
+`group_by: exe`, `split_width: 0`, `split_collapsed: false`, `keys: {}`), crea
+los directorios intermedios, no sobrescribe sin `--force` e imprime la ruta final
+en `stdout`. `--print-config` imprime `config_path`, `theme`, `group_by`,
+`split_width`, `split_collapsed` y `keys` sin arrancar la TUI.
 
 ### Configuración desde la TUI
 
 - `,` abre un overlay read-only con el archivo cargado (o `sin archivo
-  (defaults)`), el tema activo, el número y la lista de overrides, el ancho de
-  la tabla y el estado del detalle.
+  (defaults)`), el tema activo, la agrupación efectiva, el número y la lista de
+  overrides, el ancho de la tabla y el estado del detalle.
 - `,` o `esc` lo cierran y el ratón se ignora mientras está abierto.
 - Es read-only: edita el archivo y reinicia.
 
@@ -633,6 +664,7 @@ flowchart TB
   CP -->|"SystemSnapshot(ctx)"| Y
   MP -->|"SystemSnapshot(ctx)"| Y
   PD -->|"Threads(ctx, ref)"| Y
+  PD -->|"Memory(ctx, ref)"| Y
   M -->|"--dump-system"| Y
   L -.->|implementa| P
   O["procfs.Service (!linux)"] -.->|implementa| P
@@ -711,10 +743,19 @@ la vía de merge, y el tag lo crea el usuario.
 - **Escaneo acotado:** se leen como máximo 8192 sockets, 8192 procesos y 4096
   descriptores por proceso; el snapshot marca `Truncated` cuando se alcanza un
   límite, aunque hoy ninguna vista lo muestra.
-- **Sistema acotado:** 2048 hilos por proceso, 4096 grupos y 4 KiB de `cgroup`
-  y de `exe`; el snapshot de sistema también propaga `Truncated`.
+- **Sistema acotado:** 2048 hilos por proceso, 4096 grupos, 4 KiB de `cgroup` y
+  de `exe`, 8 KiB de `io` y 64 KiB de `smaps_rollup`; el snapshot de sistema
+  también propaga `Truncated`.
 - **Vista de procesos:** la agrupación por programa es heurística
-  (ejecutable/script/ruta/nombre) y los hilos del kernel se ocultan.
+  (ejecutable/script/ruta/nombre) y los hilos del kernel se ocultan. `name` une
+  procesos homónimos de usuarios distintos; `cgroup` depende de que el kernel
+  exponga `/proc/<pid>/cgroup` y cae al ejecutable cuando está vacío.
+- **PSS:** se calcula solo para el proceso seleccionado, una vez por snapshot;
+  sumar PSS de un grupo requeriría leer `smaps_rollup` de todos sus miembros.
+  Sin `CAP_SYS_PTRACE` los procesos de otros usuarios no son legibles.
+- **I/O:** los contadores son acumulados y la tasa depende del intervalo entre
+  snapshots; sin permiso sobre `/proc/<pid>/io` la fila muestra `—` y un grupo
+  solo suma los miembros legibles.
 - **Histórico en memoria:** las gráficas guardan 60 muestras de 1 s; al
   reiniciar se pierden y no hay zoom ni ventana configurable.
 - **Hilos:** el porcentaje por hilo solo se refresca para el proceso

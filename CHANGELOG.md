@@ -9,6 +9,14 @@ proyecto usa [Versionado Semántico](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- PSS por proceso (F04): el detalle lee `/proc/<pid>/smaps_rollup` del proceso
+  seleccionado y muestra PSS, memoria privada (USS), compartida y swap.
+- I/O por proceso (F04): contadores de `/proc/<pid>/io`, tasa de lectura y
+  escritura por delta entre snapshots, columna `I/O/s` en la tabla y desglose en
+  el detalle del grupo y del proceso.
+- Agrupación configurable (F04): `--group-by`, `FRTOP_GROUP_BY` y la clave
+  `group_by` del archivo eligen `exe` (default), `name` o `cgroup`; las
+  estrategias distintas de `exe` se reflejan en el detalle del grupo.
 - Módulo CPU (F03): pestaña `2 CPU` a pantalla completa con uso global, desglose
   user/sys/iowait/idle, load average, tareas, histórico braille de 60 s,
   sparkline por núcleo y top de programas por CPU.
