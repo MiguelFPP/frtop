@@ -14,16 +14,20 @@ type Process struct {
 	Args    []string `json:"args,omitempty"`
 	User    string   `json:"user"`
 	// Exe is empty when /proc/<pid>/exe is not readable.
-	Exe          string       `json:"exe,omitempty"`
-	Cgroup       string       `json:"cgroup,omitempty"`
-	State        ProcessState `json:"state,omitempty"`
-	RSS          uint64       `json:"rss"`
-	Swap         uint64       `json:"swap"`
-	Threads      int          `json:"threads"`
-	StartedAt    time.Time    `json:"started_at"`
-	StartTicks   uint64       `json:"start_ticks"`
-	CPUTicks     uint64       `json:"cpu_ticks"`
-	KernelThread bool         `json:"kernel_thread,omitempty"`
+	Exe        string       `json:"exe,omitempty"`
+	Cgroup     string       `json:"cgroup,omitempty"`
+	State      ProcessState `json:"state,omitempty"`
+	RSS        uint64       `json:"rss"`
+	Swap       uint64       `json:"swap"`
+	ReadBytes  uint64       `json:"read_bytes"`
+	WriteBytes uint64       `json:"write_bytes"`
+	// HasIO reports whether /proc/<pid>/io was readable.
+	HasIO        bool      `json:"has_io,omitempty"`
+	Threads      int       `json:"threads"`
+	StartedAt    time.Time `json:"started_at"`
+	StartTicks   uint64    `json:"start_ticks"`
+	CPUTicks     uint64    `json:"cpu_ticks"`
+	KernelThread bool      `json:"kernel_thread,omitempty"`
 }
 
 // ProcessRef identifies one process instance from a snapshot. A PID is not

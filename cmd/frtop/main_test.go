@@ -82,6 +82,7 @@ func TestPrintConfig(t *testing.T) {
 	cfg := config.Config{
 		ConfigPath:     "/tmp/config.json",
 		Theme:          "dracula",
+		GroupBy:        "cgroup",
 		SplitWidth:     44,
 		SplitCollapsed: true,
 		Keys:           map[string][]string{"help": {"h"}},
@@ -93,6 +94,7 @@ func TestPrintConfig(t *testing.T) {
 	var decoded struct {
 		ConfigPath     string              `json:"config_path"`
 		Theme          string              `json:"theme"`
+		GroupBy        string              `json:"group_by"`
 		SplitWidth     int                 `json:"split_width"`
 		SplitCollapsed bool                `json:"split_collapsed"`
 		Keys           map[string][]string `json:"keys"`
@@ -101,7 +103,7 @@ func TestPrintConfig(t *testing.T) {
 		t.Fatalf("printConfig wrote invalid JSON: %v\n%s", err, out.String())
 	}
 
-	if decoded.ConfigPath != "/tmp/config.json" || decoded.Theme != "dracula" || decoded.SplitWidth != 44 || !decoded.SplitCollapsed {
+	if decoded.ConfigPath != "/tmp/config.json" || decoded.Theme != "dracula" || decoded.GroupBy != "cgroup" || decoded.SplitWidth != 44 || !decoded.SplitCollapsed {
 		t.Errorf("printConfig() = %+v", decoded)
 	}
 	if got := decoded.Keys["help"]; len(got) != 1 || got[0] != "h" {
@@ -120,6 +122,9 @@ func TestPrintConfigDefaults(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"keys": {}`) {
 		t.Errorf("printConfig() must emit an empty object, not null:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), `"group_by": "exe"`) {
+		t.Errorf("printConfig() must resolve the default grouping:\n%s", out.String())
 	}
 }
 

@@ -20,6 +20,7 @@ const maxConfigBytes = 1 << 20
 // with a newline.
 const BaseFile = `{
   "theme": "tokyonight-night",
+  "group_by": "exe",
   "split_width": 0,
   "split_collapsed": false,
   "keys": {}
@@ -136,10 +137,11 @@ func writeFileAtomic(path, data string, replace bool) error {
 }
 
 // fileConfig mirrors the JSON file; theme names and action IDs are validated
-// later. The split layout is always serialized, while an empty theme or set of
-// keys is omitted.
+// later. The split layout is always serialized, while an empty theme, grouping
+// or set of keys is omitted.
 type fileConfig struct {
 	Theme          string             `json:"theme,omitempty"`
+	GroupBy        string             `json:"group_by,omitempty"`
 	SplitWidth     int                `json:"split_width"`
 	SplitCollapsed bool               `json:"split_collapsed"`
 	Keys           map[string]KeyList `json:"keys,omitempty"`

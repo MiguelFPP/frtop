@@ -36,6 +36,7 @@ const (
 	threadsWidth   = 4
 	cpuWidth       = 6
 	ramWidth       = 8
+	ioWidth        = 8
 	fixedRows      = 5 // title, cpu, ram, column header, footer
 	emptyNameWidth = 8
 )
@@ -115,6 +116,7 @@ type Model struct {
 	prev     domain.SystemSnapshot
 	snapshot domain.SystemSnapshot
 	report   domain.CPUReport
+	io       domain.IOReport
 	loaded   bool
 	loading  bool
 	seq      int
@@ -219,6 +221,11 @@ func (m Model) Summary() Summary {
 // CPUReport returns the percentages derived from the last two snapshots.
 func (m Model) CPUReport() domain.CPUReport {
 	return m.report
+}
+
+// IOReport returns the I/O rates derived from the last two snapshots.
+func (m Model) IOReport() domain.IOReport {
+	return m.io
 }
 
 // Snapshot returns the last good system snapshot.
@@ -384,7 +391,7 @@ func (m Model) groupRow(group domain.ProcessGroup, expanded bool) row {
 		key:      "g:" + group.ID,
 		group:    group,
 		expanded: expanded,
-		text:     m.columns(name, fmt.Sprintf("%dp", group.ProcessCount), group.ThreadCount, cpu, group.TotalRSS),
+		text:     m.columns(name, fmt.Sprintf("%dp", group.ProcessCount), group.ThreadCount, cpu, group.TotalRSS, m.groupIOCell(group)),
 	}
 }
 
@@ -406,7 +413,7 @@ func (m Model) appendTreeNode(rows []row, group domain.ProcessGroup, node domain
 		process:   node.Process,
 		isProcess: true,
 		depth:     depth,
-		text:      m.columns(name, strconv.Itoa(node.Process.PID), node.Process.Threads, cpu, node.Process.RSS),
+		text:      m.columns(name, strconv.Itoa(node.Process.PID), node.Process.Threads, cpu, node.Process.RSS, m.processIOCell(node.Process)),
 	})
 
 	for index, child := range node.Children {
@@ -416,18 +423,19 @@ func (m Model) appendTreeNode(rows []row, group domain.ProcessGroup, node domain
 	return rows
 }
 
-func (m Model) columns(name, prc string, threads int, cpu string, rss uint64) string {
+func (m Model) columns(name, prc string, threads int, cpu string, rss uint64, io string) string {
 	nameWidth := max(m.width-nameColumnWidth(), emptyNameWidth)
 
 	return padRight(truncate(name, nameWidth), nameWidth) + columnGap +
 		padLeft(truncate(prc, prcWidth), prcWidth) + columnGap +
 		padLeft(strconv.Itoa(threads), threadsWidth) + columnGap +
 		padLeft(truncate(cpu, cpuWidth), cpuWidth) + columnGap +
-		padLeft(humanBytesCompact(rss), ramWidth)
+		padLeft(humanBytesCompact(rss), ramWidth) + columnGap +
+		padLeft(truncate(io, ioWidth), ioWidth)
 }
 
 func nameColumnWidth() int {
-	return gutterWidth + prcWidth + threadsWidth + cpuWidth + ramWidth + 4*len(columnGap)
+	return gutterWidth + prcWidth + threadsWidth + cpuWidth + ramWidth + ioWidth + 5*len(columnGap)
 }
 
 func (m Model) selectedKey() string {
@@ -629,8 +637,59 @@ func (m *Model) collapseGroup() {
 	m.rebuildRows()
 }
 
+func (m Model) groupIOCell(group domain.ProcessGroup) string {
+	if !m.io.HasPrevious {
+		return "—"
+	}
+
+	readable := false
+	for _, process := range group.Members {
+		if process.HasIO {
+			readable = true
+
+			break
+		}
+	}
+	if !readable {
+		return "—"
+	}
+
+	rate := m.io.GroupRates[group.ID]
+
+	return humanRateCompact(rate.Read + rate.Write)
+}
+
+func (m Model) processIOCell(process domain.Process) string {
+	if !m.io.HasPrevious || !process.HasIO {
+		return "—"
+	}
+
+	rate := m.io.ProcessRates[process.Ref()]
+
+	return humanRateCompact(rate.Read + rate.Write)
+}
+
 func formatPercent(value float64) string {
 	return fmt.Sprintf("%.1f%%", value)
+}
+
+func humanRateCompact(bytes float64) string {
+	const (
+		kib = 1024
+		mib = 1024 * kib
+		gib = 1024 * mib
+	)
+
+	switch {
+	case bytes >= gib:
+		return fmt.Sprintf("%.1fG/s", bytes/gib)
+	case bytes >= mib:
+		return fmt.Sprintf("%.1fM/s", bytes/mib)
+	case bytes >= kib:
+		return fmt.Sprintf("%.0fK/s", bytes/kib)
+	default:
+		return fmt.Sprintf("%.0fB/s", bytes)
+	}
 }
 
 func humanBytesCompact(size uint64) string {

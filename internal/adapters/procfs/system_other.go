@@ -20,3 +20,8 @@ func (s *Service) SystemSnapshot(ctx context.Context) (domain.SystemSnapshot, er
 func (s *Service) Threads(ctx context.Context, target domain.ProcessRef) ([]domain.ThreadInfo, error) {
 	return nil, unsupported()
 }
+
+// Memory reports that the platform has no proc mount.
+func (s *Service) Memory(ctx context.Context, target domain.ProcessRef) (domain.MemoryDetail, error) {
+	return domain.MemoryDetail{}, unsupported()
+}

@@ -346,6 +346,7 @@ func (m *Model) syncSelection() tea.Cmd {
 			IsProcess:  selection.IsProcess,
 			OK:         selection.OK,
 			Report:     m.processes.CPUReport(),
+			IO:         m.processes.IOReport(),
 			SnapshotAt: m.processes.Snapshot().TakenAt,
 		})
 	}

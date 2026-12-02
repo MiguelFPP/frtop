@@ -104,6 +104,7 @@ func (m *Model) applySnapshot(msg snapshotMsg) {
 	m.prev = m.snapshot
 	m.snapshot = msg.snapshot
 	m.report = domain.ComputeCPUUsage(m.prev, m.snapshot)
+	m.io = domain.ComputeIOUsage(m.prev, m.snapshot)
 	m.loaded = true
 	m.err = nil
 

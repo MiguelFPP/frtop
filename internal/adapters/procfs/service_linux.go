@@ -37,18 +37,29 @@ var netTables = [...]struct {
 
 // Service is the monitor port adapter over one proc mount.
 type Service struct {
-	root  string
-	users *userCache
-	kill  func(int, syscall.Signal) error
+	root    string
+	users   *userCache
+	kill    func(int, syscall.Signal) error
+	groupBy domain.GroupStrategy
 }
 
 var _ ports.MonitorService = (*Service)(nil)
 
 // New validates root and returns the adapter; an empty root means the /proc of the host.
 func New(root string) (*Service, error) {
+	return NewWithOptions(root, Options{})
+}
+
+// NewWithOptions validates root and the options and returns the adapter.
+func NewWithOptions(root string, opts Options) (*Service, error) {
 	dir := strings.TrimSpace(root)
 	if dir == "" {
 		dir = defaultRoot
+	}
+
+	resolved, err := resolveOptions(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	info, err := os.Stat(dir)
@@ -59,7 +70,12 @@ func New(root string) (*Service, error) {
 		return nil, fmt.Errorf("%w: %q no es un directorio", domain.ErrInvalidArgument, dir)
 	}
 
-	return &Service{root: dir, users: newUserCache(), kill: syscall.Kill}, nil
+	return &Service{
+		root:    dir,
+		users:   newUserCache(),
+		kill:    syscall.Kill,
+		groupBy: resolved.GroupBy,
+	}, nil
 }
 
 // Snapshot reads every socket of the mount plus the metadata of the processes that own one.

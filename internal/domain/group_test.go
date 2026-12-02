@@ -65,6 +65,81 @@ func TestBuildProcessGroups(t *testing.T) {
 	}
 }
 
+func TestBuildProcessGroupsByName(t *testing.T) {
+	processes := []Process{
+		{PID: 100, PPID: 1, Name: "node", Exe: "/usr/bin/node", Args: []string{"node", "/opt/a.js"}, StartTicks: 10},
+		{PID: 101, PPID: 100, Name: "node", Exe: "/usr/bin/node", Args: []string{"node", "/opt/b.js"}, StartTicks: 20},
+		{PID: 200, PPID: 1, Name: "bash", Exe: "/usr/bin/bash", StartTicks: 30},
+		{PID: 300, PPID: 2, Name: "kworker/0:1", KernelThread: true, StartTicks: 40},
+	}
+
+	groups, _ := BuildProcessGroupsBy(processes, GroupByName)
+
+	byID := make(map[string]ProcessGroup, len(groups))
+	for _, group := range groups {
+		byID[group.ID] = group
+	}
+
+	node, ok := byID["comm:node"]
+	if !ok || node.ProcessCount != 2 || node.Kind != GroupName || node.Label != "node" {
+		t.Errorf("node group = %+v (ok=%v), want two processes grouped by comm", node, ok)
+	}
+	if _, ok := byID["comm:bash"]; !ok {
+		t.Errorf("missing bash comm group: %v", keysOf(byID))
+	}
+	if group, ok := byID["kernel:kworker/0:1"]; !ok || group.Kind != GroupKernel {
+		t.Errorf("kernel group = %+v (ok=%v), want kernel kind", group, ok)
+	}
+}
+
+func TestBuildProcessGroupsByCgroup(t *testing.T) {
+	processes := []Process{
+		{PID: 100, PPID: 1, Name: "app", Exe: "/usr/bin/app", Cgroup: "/user.slice/app.scope", StartTicks: 10},
+		{PID: 101, PPID: 1, Name: "helper", Exe: "/usr/bin/helper", Cgroup: "/user.slice/app.scope/", StartTicks: 20},
+		{PID: 200, PPID: 1, Name: "system", Exe: "/usr/bin/system", Cgroup: "/system.slice/system.service", StartTicks: 30},
+		{PID: 300, PPID: 1, Name: "orphan", Exe: "/usr/bin/orphan", StartTicks: 40},
+	}
+
+	groups, _ := BuildProcessGroupsBy(processes, GroupByCgroup)
+
+	byID := make(map[string]ProcessGroup, len(groups))
+	for _, group := range groups {
+		byID[group.ID] = group
+	}
+
+	app, ok := byID["cgroup:/user.slice/app.scope"]
+	if !ok || app.ProcessCount != 2 || app.Kind != GroupCgroup || app.Label != "app.scope" {
+		t.Errorf("app group = %+v (ok=%v), want two processes, kind cgroup and label app.scope", app, ok)
+	}
+	if _, ok := byID["cgroup:/system.slice/system.service"]; !ok {
+		t.Errorf("missing system cgroup: %v", keysOf(byID))
+	}
+	if _, ok := byID["exe:/usr/bin/orphan"]; !ok {
+		t.Errorf("a process without cgroup must fall back to exe: %v", keysOf(byID))
+	}
+}
+
+func TestGroupStrategyOf(t *testing.T) {
+	tests := []struct {
+		name string
+		want GroupStrategy
+		ok   bool
+	}{
+		{"exe", GroupByExe, true},
+		{" NAME ", GroupByName, true},
+		{"cgroup", GroupByCgroup, true},
+		{"", "", false},
+		{"cmdline", "", false},
+	}
+
+	for _, test := range tests {
+		got, ok := GroupStrategyOf(test.name)
+		if got != test.want || ok != test.ok {
+			t.Errorf("GroupStrategyOf(%q) = %q, %v; want %q, %v", test.name, got, ok, test.want, test.ok)
+		}
+	}
+}
+
 func TestBuildProcessGroupsEmpty(t *testing.T) {
 	groups, truncated := BuildProcessGroups(nil)
 	if groups != nil || truncated {

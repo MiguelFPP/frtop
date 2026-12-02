@@ -25,12 +25,16 @@ func (s *staticSystem) Threads(context.Context, domain.ProcessRef) ([]domain.Thr
 	return s.threads, nil
 }
 
+func (s *staticSystem) Memory(context.Context, domain.ProcessRef) (domain.MemoryDetail, error) {
+	return domain.MemoryDetail{PSS: 100 << 20}, nil
+}
+
 func processSnapshot(taken time.Time, delta uint64) domain.SystemSnapshot {
 	processes := []domain.Process{
-		{PID: 100, PPID: 1, Name: "chrome", User: "oda", Exe: "/opt/chrome/chrome", StartTicks: 10, CPUTicks: 100 + delta, RSS: 600 << 20, Threads: 42, Cmdline: "chrome --type=browser"},
+		{PID: 100, PPID: 1, Name: "chrome", User: "oda", Exe: "/opt/chrome/chrome", StartTicks: 10, CPUTicks: 100 + delta, RSS: 600 << 20, ReadBytes: 1000 + delta*100, WriteBytes: 500 + delta*50, HasIO: true, Threads: 42, Cmdline: "chrome --type=browser"},
 		{PID: 101, PPID: 100, Name: "renderer", User: "oda", Exe: "/opt/chrome/chrome", StartTicks: 20, CPUTicks: 50 + delta/2, RSS: 320 << 20, Threads: 18},
 		{PID: 102, PPID: 100, Name: "gpu-process", User: "oda", Exe: "/opt/chrome/chrome", StartTicks: 21, CPUTicks: 10 + delta/4, RSS: 90 << 20, Threads: 9},
-		{PID: 200, PPID: 1, Name: "node", User: "oda", Exe: "/usr/bin/node", Args: []string{"node", "/opt/app/main.js"}, StartTicks: 30, CPUTicks: 10 + delta/10, RSS: 210 << 20, Threads: 6, Cmdline: "node /opt/app/main.js"},
+		{PID: 200, PPID: 1, Name: "node", User: "oda", Exe: "/usr/bin/node", Args: []string{"node", "/opt/app/main.js"}, StartTicks: 30, CPUTicks: 10 + delta/10, RSS: 210 << 20, ReadBytes: 500 + delta*10, HasIO: true, Threads: 6, Cmdline: "node /opt/app/main.js"},
 		{PID: 300, PPID: 2, Name: "kworker/0:1", KernelThread: true, StartTicks: 40},
 	}
 	groups, _ := domain.BuildProcessGroups(processes)
@@ -80,6 +84,10 @@ func (s *sequenceSystem) Threads(context.Context, domain.ProcessRef) ([]domain.T
 	s.calls++
 
 	return s.samples[index], nil
+}
+
+func (s *sequenceSystem) Memory(context.Context, domain.ProcessRef) (domain.MemoryDetail, error) {
+	return domain.MemoryDetail{PSS: 100 << 20}, nil
 }
 
 func feed(t *testing.T, m Model, msg tea.Msg) Model {

@@ -8,6 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/MiguelFPP/frtop/internal/domain"
 	"github.com/MiguelFPP/frtop/internal/tui/keymap"
 	"github.com/MiguelFPP/frtop/internal/tui/styles"
 	"github.com/MiguelFPP/frtop/internal/tui/textsafe"
@@ -512,6 +513,7 @@ func (m Model) configLines(width int) []string {
 	lines = append(lines, styles.ModalTitle.Render("configuración"))
 	lines = append(lines, "archivo: "+m.configFileLabel())
 	lines = append(lines, "tema: "+styles.CurrentTheme().Name)
+	lines = append(lines, "agrupación: "+m.groupByLabel())
 	lines = append(lines, fmt.Sprintf("overrides: %d", len(actions)))
 	lines = append(lines, "ancho de la tabla: "+m.splitLabel())
 
@@ -548,6 +550,16 @@ func (m Model) splitLabel() string {
 	}
 
 	return width
+}
+
+// groupByLabel names the effective grouping strategy.
+func (m Model) groupByLabel() string {
+	name := strings.TrimSpace(m.cfg.GroupBy)
+	if name == "" {
+		name = string(domain.DefaultGroupStrategy)
+	}
+
+	return textsafe.Sanitize(name)
 }
 
 // configFileLabel names the loaded file, or reports the built-in defaults.

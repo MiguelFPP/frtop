@@ -120,7 +120,8 @@ func (m Model) headerText() string {
 		padLeft("PRC/PID", prcWidth) + columnGap +
 		padLeft("HIL", threadsWidth) + columnGap +
 		padLeft("CPU%", cpuWidth) + columnGap +
-		padLeft("RAM", ramWidth)
+		padLeft("RAM", ramWidth) + columnGap +
+		padLeft("I/O/s", ioWidth)
 }
 
 func (m Model) stateLine() (string, bool) {
