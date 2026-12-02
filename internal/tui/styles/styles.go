@@ -194,6 +194,14 @@ var (
 	DividerFocus    = lipgloss.NewStyle()
 )
 
+// Chart tokens paint the CPU and memory modules.
+var (
+	ChartAccent = lipgloss.NewStyle()
+	ChartAlt    = lipgloss.NewStyle()
+	ChartWarn   = lipgloss.NewStyle()
+	ChartBase   = lipgloss.NewStyle()
+)
+
 // Apply rebuilds every token from theme and makes it the active palette.
 func Apply(theme Theme) {
 	current = theme
@@ -270,6 +278,11 @@ func Apply(theme Theme) {
 	ToastIcon = lipgloss.NewStyle().Bold(true).Foreground(greenColor).Background(modalColor)
 	Divider = lipgloss.NewStyle().Foreground(dividerColor)
 	DividerFocus = lipgloss.NewStyle().Foreground(accentColor)
+
+	ChartAccent = lipgloss.NewStyle().Foreground(accentColor)
+	ChartAlt = lipgloss.NewStyle().Foreground(greenColor)
+	ChartWarn = lipgloss.NewStyle().Foreground(redColor)
+	ChartBase = lipgloss.NewStyle().Foreground(mutedColor)
 }
 
 // CurrentTheme returns the palette the tokens were last built from.

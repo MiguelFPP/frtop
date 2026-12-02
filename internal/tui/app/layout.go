@@ -41,6 +41,8 @@ const (
 func (m *Model) resize() {
 	width, height := m.canvas()
 	body := bodyHeight(height)
+	m.cpu.SetBounds(0, headerRows, width, body)
+	m.mem.SetBounds(0, headerRows, width, body)
 
 	tableW := width
 	split := m.canSplit()
@@ -87,6 +89,10 @@ func (m Model) splitterBounds(tableW, body int) image.Rectangle {
 
 // collapseBounds is the right-aligned inspector button of the tab row, or empty when it does not fit.
 func (m Model) collapseBounds(width int) image.Rectangle {
+	if m.tab.IsFullWidth() {
+		return image.Rectangle{}
+	}
+
 	size := lipgloss.Width(m.collapseLabel())
 	start := width - size
 	if start >= m.tabLabelsWidth()+lipgloss.Width(tabControls) {
@@ -196,14 +202,20 @@ func (m Model) titleLine(width int) string {
 	return styles.TitleBar.Render(padLine(row, width))
 }
 
-// body renders the table, the one-cell divider and the detail pane, always
-// exactly bodyHeight rows high and without frames.
+// body renders the active view, always exactly bodyHeight rows high and without
+// frames. The CPU and memory modules use the whole width; the tables share it
+// with their detail pane.
 func (m Model) body(width, height int) []string {
-	if m.tab.IsProcesses() {
+	switch {
+	case m.tab.IsCPU():
+		return fitBox(m.cpu.View(), width, bodyHeight(height))
+	case m.tab.IsMemory():
+		return fitBox(m.mem.View(), width, bodyHeight(height))
+	case m.tab.IsProcesses():
 		return m.composeBody(m.processes.View(), m.processDetail.View(), width, height)
+	default:
+		return m.composeBody(m.table.View(), m.detail.View(), width, height)
 	}
-
-	return m.composeBody(m.table.View(), m.detail.View(), width, height)
 }
 
 func (m Model) composeBody(table, detail string, width, height int) []string {
@@ -236,6 +248,16 @@ func (m Model) composeBody(table, detail string, width, height int) []string {
 // tabsLine renders the numbered labels plus the right-aligned controls.
 func (m Model) tabsLine(width int) string {
 	row := m.tabLabelsLine()
+
+	if m.tab.IsFullWidth() {
+		start := width - lipgloss.Width(tabControls)
+		if start >= m.tabLabelsWidth() {
+			row = padLine(row, start) + styles.TabControl.Render(tabControls)
+		}
+
+		return styles.TabBar.Render(padLine(row, width))
+	}
+
 	if rect := m.collapseBounds(width); rect.Dx() > 0 {
 		prefix := styles.TabControl.Render(tabControls)
 		start := max(rect.Min.X-lipgloss.Width(tabControls), 0)
@@ -303,7 +325,44 @@ func (m Model) statusLeft(room int) string {
 // statusParts is the compact summary of the last good snapshot: the port total
 // keeps its colon, the rest are counted nouns.
 func (m Model) statusParts() []string {
-	if m.tab.IsProcesses() {
+	switch {
+	case m.tab.IsCPU():
+		summary := m.processes.Summary()
+		snapshot := m.processes.Snapshot()
+		if snapshot.TakenAt.IsZero() {
+			return []string{"cpu —", "load —", "núcleos —"}
+		}
+		cpu := "cpu —"
+		if summary.HasCPU {
+			cpu = fmt.Sprintf("cpu %.0f%%", summary.CPUPercent)
+		}
+		tasks := snapshot.CPU.Tasks
+		if tasks == 0 {
+			tasks = summary.Processes
+		}
+
+		return []string{
+			cpu,
+			fmt.Sprintf("load %.2f", snapshot.CPU.Load1),
+			fmt.Sprintf("%d núcleos", snapshot.CPU.NumCPU()),
+			fmt.Sprintf("%d tareas", tasks),
+		}
+	case m.tab.IsMemory():
+		memory := m.processes.Summary().Memory
+		if memory.Total == 0 {
+			return []string{"ram —", "cache —"}
+		}
+		parts := []string{
+			fmt.Sprintf("ram %.0f%%", memory.UsedPercent()),
+			humanBytes(memory.Used()) + "/" + humanBytes(memory.Total),
+			"cache " + humanBytes(memory.Cache()),
+		}
+		if memory.SwapTotal > 0 {
+			parts = append(parts, "swap "+humanBytes(memory.SwapUsed()))
+		}
+
+		return parts
+	case m.tab.IsProcesses():
 		summary := m.processes.Summary()
 		cpu := "cpu —"
 		if summary.HasCPU {
@@ -346,8 +405,11 @@ func (m Model) statusModule(parts []string) string {
 // actions on the right of the status bar.
 func (m Model) statusHints() string {
 	first := m.hint(keymap.ActionFocusNext, "foco")
-	if m.tab.IsProcesses() {
+	switch {
+	case m.tab.IsProcesses():
 		first = m.hint(keymap.ActionProcessesToggle, "expandir")
+	case m.tab.IsFullWidth():
+		first = m.hint(keymap.ActionTabProcesses, "procesos")
 	}
 
 	parts := []string{

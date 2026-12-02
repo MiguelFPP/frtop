@@ -91,6 +91,10 @@ func TestApplyBuildsTheRedesignTokens(t *testing.T) {
 		{name: "ToastIcon", got: ToastIcon, fg: theme.Green, bg: theme.Modal},
 		{name: "Divider", got: Divider, fg: theme.Divider},
 		{name: "DividerFocus", got: DividerFocus, fg: theme.Accent},
+		{name: "ChartAccent", got: ChartAccent, fg: theme.Accent},
+		{name: "ChartAlt", got: ChartAlt, fg: theme.Green},
+		{name: "ChartWarn", got: ChartWarn, fg: theme.Red},
+		{name: "ChartBase", got: ChartBase, fg: theme.Muted},
 	}
 
 	for _, tc := range fills {

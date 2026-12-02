@@ -29,13 +29,15 @@ const (
 	maxCmdline    = 6
 )
 
-// Data is the selection and the CPU report the root model feeds the pane.
+// Data is the selection, the CPU report and the snapshot time the root model
+// feeds the pane.
 type Data struct {
-	Group     domain.ProcessGroup
-	Process   domain.Process
-	IsProcess bool
-	OK        bool
-	Report    domain.CPUReport
+	Group      domain.ProcessGroup
+	Process    domain.Process
+	IsProcess  bool
+	OK         bool
+	Report     domain.CPUReport
+	SnapshotAt time.Time
 }
 
 type threadsMsg struct {
@@ -61,8 +63,14 @@ type Model struct {
 
 	threads        []domain.ThreadInfo
 	threadsErr     error
+	threadReport   domain.ThreadReport
+	threadTotal    uint64
+	pendingTotal   uint64
+	pendingNCPU    int
+	threadStarted  bool
 	loadingThreads bool
 	threadSeq      int
+	loadAt         time.Time
 
 	width  int
 	height int
@@ -115,8 +123,19 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 
 		m.loadingThreads = false
-		m.threadsErr = msg.err
+		if msg.err != nil {
+			m.threadsErr = msg.err
+			m.rebuild()
+
+			return m, nil
+		}
+
+		m.threadsErr = nil
+		m.threadReport = domain.ComputeThreadUsage(m.threads, msg.threads, m.threadTotal, m.pendingTotal, m.pendingNCPU)
 		m.threads = msg.threads
+		if m.pendingTotal > 0 {
+			m.threadTotal = m.pendingTotal
+		}
 		m.rebuild()
 
 		return m, nil
@@ -125,8 +144,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// SetData updates the selection and the CPU report. It returns a command only
-// when a different process is selected and its threads must be read.
+// SetData updates the selection and the CPU report. It returns a thread read
+// when the selected process has a new system snapshot.
 func (m *Model) SetData(data Data) tea.Cmd {
 	key := selectionKey(data)
 	changed := key != m.cache
@@ -143,19 +162,32 @@ func (m *Model) SetData(data Data) tea.Cmd {
 		offset = 0
 		m.threads = nil
 		m.threadsErr = nil
+		m.threadReport = domain.ThreadReport{}
+		m.threadTotal = 0
+		m.pendingTotal = 0
+		m.pendingNCPU = 0
+		m.threadStarted = false
 		m.loadingThreads = false
+		m.loadAt = time.Time{}
+		m.threadSeq++
 	}
 
 	m.rebuild()
 	m.viewport.SetYOffset(offset)
 
-	if !changed || !data.OK || !data.IsProcess {
+	if !data.OK || !data.IsProcess || m.system == nil || m.loadingThreads {
+		return nil
+	}
+	if m.threadStarted && (data.SnapshotAt.IsZero() || data.SnapshotAt.Equal(m.loadAt)) {
 		return nil
 	}
 
+	m.threadStarted = true
+	m.loadAt = data.SnapshotAt
+	m.pendingTotal = data.Report.CurTotalTicks
+	m.pendingNCPU = data.Report.NCpu
 	m.threadSeq++
-	m.loadingThreads = m.system != nil
-	m.threads = nil
+	m.loadingThreads = true
 	m.threadsErr = nil
 
 	return loadThreads(m.system, m.threadSeq, data.Process.Ref())
@@ -284,10 +316,10 @@ func (m Model) processLines() []string {
 	lines = append(lines, "")
 	lines = append(lines, m.cmdlineLines(process.Cmdline)...)
 	lines = append(lines, "")
-	lines = append(lines, styles.MetaPlain.Render(fmt.Sprintf("hilos (%d)", len(m.threads))))
+	lines = append(lines, styles.MetaPlain.Render(m.threadsTitle()))
 
 	switch {
-	case m.loadingThreads:
+	case m.loadingThreads && len(m.threads) == 0:
 		lines = append(lines, styles.MetaPlain.Render("cargando hilos…"))
 	case m.threadsErr != nil:
 		lines = append(lines, styles.FailPlain.Render("error: "+textsafe.Sanitize(m.threadsErr.Error())))
@@ -296,12 +328,28 @@ func (m Model) processLines() []string {
 	default:
 		for _, thread := range m.threads {
 			name := truncate(textsafe.Sanitize(thread.Name), max(m.width-24, 8))
-			lines = append(lines, fmt.Sprintf("tid %d  %s  %s  cpu %d",
-				thread.TID, name, thread.State.Short(), thread.CPUTicks))
+			cpu := "—"
+			if m.threadReport.HasPrevious {
+				if percent, ok := m.threadReport.Percents[thread.Ref()]; ok {
+					cpu = fmt.Sprintf("%.1f%%", percent)
+				}
+			}
+
+			lines = append(lines, fmt.Sprintf("tid %d  %s  %s  cpu %s",
+				thread.TID, name, thread.State.Short(), cpu))
 		}
 	}
 
 	return lines
+}
+
+func (m Model) threadsTitle() string {
+	title := fmt.Sprintf("hilos (%d)", len(m.threads))
+	if m.loadingThreads && len(m.threads) > 0 {
+		title += " · actualizando…"
+	}
+
+	return title
 }
 
 func (m Model) cmdlineLines(cmdline string) []string {

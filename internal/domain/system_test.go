@@ -116,6 +116,21 @@ func TestComputeCPUUsage(t *testing.T) {
 	if math.Abs(report.TotalPercent-66.6667) > 0.01 {
 		t.Errorf("TotalPercent = %f, want 66.6667", report.TotalPercent)
 	}
+	if got, want := report.NCpu, 2; got != want {
+		t.Errorf("NCpu = %d, want %d", got, want)
+	}
+	if got, want := report.PrevTotalTicks, uint64(200); got != want {
+		t.Errorf("PrevTotalTicks = %d, want %d", got, want)
+	}
+	if got, want := report.CurTotalTicks, uint64(500); got != want {
+		t.Errorf("CurTotalTicks = %d, want %d", got, want)
+	}
+	if math.Abs(report.UserPercent-66.6667) > 0.01 || math.Abs(report.IdlePercent-33.3333) > 0.01 {
+		t.Errorf("breakdown = user %.4f idle %.4f, want 66.6667/33.3333", report.UserPercent, report.IdlePercent)
+	}
+	if sum := report.UserPercent + report.SystemPercent + report.IOWaitPercent + report.IdlePercent; math.Abs(sum-100) > 0.01 {
+		t.Errorf("breakdown sums to %f, want 100", sum)
+	}
 	if len(report.CorePercents) != 2 || math.Abs(report.CorePercents[0]-66.6667) > 0.01 {
 		t.Errorf("CorePercents = %v, want two cores around 66.6667", report.CorePercents)
 	}
@@ -140,6 +155,10 @@ func TestComputeCPUUsageWithoutPrevious(t *testing.T) {
 	report := ComputeCPUUsage(SystemSnapshot{}, cur)
 	if report.HasPrevious {
 		t.Error("HasPrevious = true, want false")
+	}
+	if report.NCpu != 1 || report.CurTotalTicks != 200 || report.PrevTotalTicks != 0 {
+		t.Errorf("totals = ncpu %d prev %d cur %d, want 1/0/200",
+			report.NCpu, report.PrevTotalTicks, report.CurTotalTicks)
 	}
 	if len(report.ProcessPercents) != 1 || report.ProcessPercents[ProcessRef{PID: 1}] != 0 {
 		t.Errorf("ProcessPercents = %v, want a zero entry", report.ProcessPercents)

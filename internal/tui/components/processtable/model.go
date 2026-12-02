@@ -221,6 +221,11 @@ func (m Model) CPUReport() domain.CPUReport {
 	return m.report
 }
 
+// Snapshot returns the last good system snapshot.
+func (m Model) Snapshot() domain.SystemSnapshot {
+	return m.snapshot
+}
+
 // SetBounds places the table in the terminal and recomputes the visible window.
 func (m *Model) SetBounds(x, y, width, height int) {
 	width, height = max(width, 0), max(height, 0)

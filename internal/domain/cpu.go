@@ -11,9 +11,18 @@ type ThreadRef struct {
 type CPUReport struct {
 	HasPrevious     bool
 	TotalPercent    float64
+	UserPercent     float64
+	SystemPercent   float64
+	IOWaitPercent   float64
+	IdlePercent     float64
 	CorePercents    []float64
 	ProcessPercents map[ProcessRef]float64
 	GroupPercents   map[string]float64
+	// NCpu, PrevTotalTicks and CurTotalTicks let the thread report reuse the
+	// system delta without carrying a second snapshot through the UI.
+	NCpu           int
+	PrevTotalTicks uint64
+	CurTotalTicks  uint64
 }
 
 // ComputeCPUUsage compares two snapshots and returns the CPU percentages.
@@ -21,6 +30,10 @@ func ComputeCPUUsage(prev, cur SystemSnapshot) CPUReport {
 	report := CPUReport{
 		ProcessPercents: make(map[ProcessRef]float64, len(cur.Processes)),
 		GroupPercents:   make(map[string]float64, len(cur.Groups)),
+		CorePercents:    make([]float64, len(cur.CPU.Cores)),
+		NCpu:            cur.CPU.NumCPU(),
+		PrevTotalTicks:  prev.CPU.Total.Total(),
+		CurTotalTicks:   cur.CPU.Total.Total(),
 	}
 
 	for _, process := range cur.Processes {
@@ -43,12 +56,13 @@ func ComputeCPUUsage(prev, cur SystemSnapshot) CPUReport {
 	ncpu := cur.CPU.NumCPU()
 	maxPercent := float64(ncpu) * 100
 
-	deltaIdle := saturatingSub(cur.CPU.Total.Idle, prev.CPU.Total.Idle)
-	deltaIOWait := saturatingSub(cur.CPU.Total.IOWait, prev.CPU.Total.IOWait)
-	busy := saturatingSub(deltaTotal, deltaIdle+deltaIOWait)
-	report.TotalPercent = clampPercent(float64(busy)*100/float64(deltaTotal), 0, 100)
+	delta := cur.CPU.Total.Delta(prev.CPU.Total)
+	report.UserPercent = percentOf(delta.User+delta.Nice, deltaTotal)
+	report.SystemPercent = percentOf(delta.System+delta.IRQ+delta.SoftIRQ+delta.Steal, deltaTotal)
+	report.IOWaitPercent = percentOf(delta.IOWait, deltaTotal)
+	report.IdlePercent = percentOf(delta.Idle, deltaTotal)
+	report.TotalPercent = clampPercent(report.UserPercent+report.SystemPercent, 0, 100)
 
-	report.CorePercents = make([]float64, len(cur.CPU.Cores))
 	for i := range cur.CPU.Cores {
 		if i >= len(prev.CPU.Cores) {
 			continue

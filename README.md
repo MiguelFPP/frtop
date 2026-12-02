@@ -14,16 +14,19 @@ cuatro temas y chrome de tres filas. La suite, el entorno dockerizado y el CI
 están listos para construir encima.
 
 La fase F01 añadió el núcleo de datos del sistema (CPU, memoria, todos los
-procesos e hilos agrupados por programa); la fase F02 añade la vista de procesos
-con grupos colapsados, árbol del padre, hilos bajo demanda y cabecera de CPU/RAM.
+procesos e hilos agrupados por programa); la fase F02 añadió la vista de procesos
+con grupos colapsados, árbol del padre e hilos bajo demanda; la fase F03 añade
+los módulos dedicados de CPU y memoria con histórico y gráficas, y el porcentaje
+de CPU por hilo.
 
 ## Alcance de esta base
 
 `frtop` nace como proyecto propio a partir de `tui-port` v0.2.0 (MIT, mismo
 autor). El objetivo del producto es un monitor de sistema tipo `btop`; el código
-de esta base implementa todavía el módulo de puertos, que se conserva como
-primera vista y como banco de pruebas de la arquitectura. Las fases siguientes
-se definirán antes de añadir métricas, paneles o nuevos adaptadores.
+actual cubre procesos agrupados, CPU, memoria y los puertos heredados, que se
+conservan como módulo secundario y como banco de pruebas de la arquitectura. Las
+fases siguientes se definirán antes de añadir métricas, paneles o nuevos
+adaptadores.
 
 ## Por qué
 
@@ -45,14 +48,20 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
   hilos por grupo y despliega el árbol del padre solo al expandir el grupo. El
   detalle enseña el árbol completo del grupo o los datos del proceso y sus
   hilos. Tiene orden (`cpu` → `rss` → `nombre` → `procesos`) y filtro.
+- **Módulo CPU (F03):** pestaña `2 CPU` a pantalla completa con uso global,
+  desglose user/sys/iowait/idle, load average, tareas, histórico de 60 s en una
+  gráfica braille, una sparkline por núcleo y el top de programas por CPU.
+- **Módulo de memoria (F03):** pestaña `3 RAM` con usada/disponible, caché,
+  buffers, swap, histórico de 60 s, barra de composición y el top de programas
+  por RSS y swap.
 - **Cabecera de sistema:** CPU global y por núcleo, load average, RAM
   usada/disponible, caché y swap, actualizados con el mismo ticker de 1 s.
 - **Tabla de puertos:** una fila por socket con `PROTO`, `ENDPOINT`, `ESTADO`,
   `PROCESO` y `RSS`. El endpoint usa `*` para el comodín y corchetes para IPv6;
   cuando no cabe, se recorta por la izquierda para no perder el puerto.
-- **Pestañas:** `1 Procesos` es la vista agrupada; `2 Listen`, `3 Conectadas` y
-  `4 Todas` filtran el snapshot de sockets por actividad (`listen`, con peer, o
-  todo), sin volver a leer `/proc`.
+- **Pestañas:** `1 Procesos` es la vista agrupada, `2 CPU` y `3 RAM` son los
+  módulos del sistema; `4 Listen`, `5 Conn` y `6 Todas` filtran el snapshot de
+  sockets por actividad (`listen`, con peer, o todo), sin volver a leer `/proc`.
 - **Orden con `s`:** en puertos cicla `puerto` → `rss` → `proceso` → `pid`, con
   desempates estables por puerto, protocolo e inode; en procesos cicla `cpu` →
   `rss` → `nombre` → `procesos`.
@@ -72,7 +81,7 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
   señales.
 - **Detalle de procesos:** al seleccionar un grupo se ve su árbol (raíz → hijos)
   con CPU, RSS e hilos; al seleccionar un proceso, sus datos y la lista de hilos
-  leída bajo demanda.
+  con el porcentaje de CPU de cada uno, refrescada con el snapshot del sistema.
 - **Salida saneada:** los nombres, usuarios, cmdlines, filtros, rutas y errores
   que vienen de `/proc` o de la configuración se neutralizan antes de
   renderizarse; una secuencia de control no llega a la terminal.
@@ -92,17 +101,21 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
 - **Escaneos acotados:** límites de dominio para sockets, procesos, descriptores
   por proceso, cmdline y tamaño de cada tabla de `/proc/net`.
 
-## Sistema y procesos (F01/F02)
+## Sistema, procesos y módulos (F01–F03)
 
 La capa de datos vive en `domain`, el puerto `ports.SystemService` y el adaptador
-`procfs`. La vista de procesos la consume a través de `app.Model` y de los
-componentes `processtable` y `processdetail`; `--dump-system` sigue disponible
-para diagnosticar el snapshot en JSON.
+`procfs`. La vista de procesos y los módulos de CPU y memoria la consumen a
+través de `app.Model` y de los componentes `processtable`, `processdetail`,
+`cpupanel` y `mempanel`; `--dump-system` sigue disponible para diagnosticar el
+snapshot en JSON.
 
 - CPU global y por núcleo desde `/proc/stat`, con porcentajes por delta entre
   snapshots. Un núcleo saturado cuenta como 100 %; un proceso o grupo puede
-  superar 100 % si usa varios núcleos.
-- Memoria desde `/proc/meminfo`: usada, disponible, caché, buffers y swap.
+  superar 100 % si usa varios núcleos. El módulo CPU añade el desglose
+  user/sys/iowait/idle y una gráfica de 60 muestras.
+- Memoria desde `/proc/meminfo`: usada, disponible, caché, buffers y swap. El
+  módulo de memoria añade una gráfica de 60 muestras y la composición
+  usada/caché/buffers/libre.
 - Todos los procesos del host, no solo los dueños de un socket, con estado,
   RSS, swap, hilos, `exe`, cgroup y ticks de CPU.
 - Agrupación por programa: ejecutable; para intérpretes (`node`, `python`,
@@ -110,7 +123,11 @@ para diagnosticar el snapshot en JSON.
   kernel se marcan y se ocultan en la tabla.
 - La tabla arranca con los grupos colapsados; `enter`/`space`/`right` expanden y
   `left` contrae. El detalle muestra el árbol del padre o los datos del proceso.
-- Hilos bajo demanda del proceso seleccionado, con un tope de 2048.
+- Hilos bajo demanda del proceso seleccionado, con un tope de 2048. El detalle
+  relee la lista en cada snapshot y calcula el porcentaje de CPU por hilo con el
+  delta de ticks; la primera muestra no tiene delta y se muestra `—`.
+- El histórico es un ring buffer de la UI: 60 muestras de 1 s por serie. No
+  viaja en el dominio ni se persiste.
 
 ```bash
 frtop --dump-system | jq '.groups[] | {label, process_count, total_rss}'
@@ -180,7 +197,7 @@ frtop/
 │   ├── ports/                # MonitorService y SystemService
 │   └── tui/
 │       ├── app/              # modelo raíz, pestañas, layout, foco y ratón
-│       ├── components/       # porttable, inspector, processtable y processdetail
+│       ├── components/       # tablas, detalles, cpupanel, mempanel y chart
 │       ├── keymap/           # catálogo, parser de teclas y overrides
 │       ├── styles/           # catálogo de temas y tokens Lip Gloss
 │       └── textsafe/         # neutraliza controles y formato antes de renderizar
@@ -366,10 +383,10 @@ FRTOP_THEME=gruvbox-dark ./frtop
 ./frtop --config ~/.config/frtop/config.json
 ```
 
-Flujo típico: `1` para la vista de procesos, `2`/`3`/`4` para los puertos,
-`enter` para desplegar un grupo, `j`/`k` o el ratón para moverse, `/` para
-filtrar, `s` para cambiar el orden y `x` o `t` sobre el proceso que se quiera
-cerrar.
+Flujo típico: `1` para la vista de procesos, `2` para CPU, `3` para RAM,
+`4`/`5`/`6` para los puertos, `enter` para desplegar un grupo, `j`/`k` o el
+ratón para moverse, `/` para filtrar, `s` para cambiar el orden y `x` o `t`
+sobre el proceso que se quiera cerrar.
 
 ### Flags
 
@@ -460,6 +477,10 @@ se acota para que el detalle conserve 24 celdas de contenido y la tabla 40. Con
 el detalle minimizado la tabla ocupa todo el ancho y el foco vuelve a ella. El
 layout solo se persiste si hay una ruta de configuración resoluble.
 
+Las pestañas `CPU` y `RAM` usan todo el ancho y no tienen divisor, foco de
+detalle ni botón de minimizar; `tab`, `f2` y `shift+left`/`shift+right` se
+ignoran allí. Al volver a una tabla se recupera el layout guardado.
+
 ### Archivo base
 
 ```bash
@@ -503,11 +524,11 @@ teclas efectivas.
 
 | Atajo | Acción |
 | :--- | :--- |
-| `1` / `2` / `3` / `4` | Pestaña `Procesos`, `Listen`, `Conectadas` o `Todas` |
-| clic en la pestaña | El mismo cambio que `1`/`2`/`3`; una pestaña activa no roba el foco |
-| `tab` / `shift+tab` | Alternar el foco entre la tabla y el detalle |
-| `f2` | Minimizar o mostrar el detalle |
-| `shift+left` / `shift+right` | Reducir o ampliar la tabla dos celdas |
+| `1` / `2` / `3` / `4` / `5` / `6` | Pestaña `Procesos`, `CPU`, `RAM`, `Listen`, `Conn` o `Todas` |
+| clic en la pestaña | El mismo cambio que las teclas; una pestaña activa no roba el foco |
+| `tab` / `shift+tab` | Alternar el foco entre la tabla y el detalle (solo tablas) |
+| `f2` | Minimizar o mostrar el detalle (solo tablas) |
+| `shift+left` / `shift+right` | Reducir o ampliar la tabla dos celdas (solo tablas) |
 | `?` | Abrir o cerrar la ayuda |
 | `,` | Ver la configuración (overlay read-only) |
 | `q` / `ctrl+c` | Salir |
@@ -577,20 +598,20 @@ procesos.
 | :--- | :--- |
 | Clic en una fila | Selecciona la fila bajo el puntero; nunca envía señales |
 | Clic en una pestaña | Cambia de pestaña |
-| Clic en `[>]` / `[<]` | Minimiza o muestra el detalle |
+| Clic en `[>]` / `[<]` | Minimiza o muestra el detalle de las tablas |
 | Arrastrar el borde compartido | Redimensiona y guarda el ancho al soltar |
-| Rueda | Desplaza el panel bajo el cursor y le da el foco |
+| Rueda | Desplaza el panel bajo el cursor y le da el foco (solo tablas) |
 
 ## Arquitectura
 
 Arquitectura **hexagonal (puertos y adaptadores)** para el I/O y **Elm
 Architecture (MVU)** para la TUI; `main` es el único composition root. El
 adaptador `procfs` lee `/proc` y resuelve el dueño de cada socket; la UI solo
-conoce `ports.MonitorService` y `ports.SystemService`. La vista de procesos
-consume el snapshot de sistema a través de `app`; `--dump-system` sigue
-disponible para diagnosticarlo. `Update`/`View` no hacen I/O: cada lectura y
-cada señal viaja en un `tea.Cmd` con `context.Context` que devuelve un mensaje
-tipado.
+conoce `ports.MonitorService` y `ports.SystemService`. Las vistas de procesos,
+CPU y memoria consumen el mismo snapshot de sistema a través de `app`;
+`--dump-system` sigue disponible para diagnosticarlo. `Update`/`View` no hacen
+I/O: cada lectura, señal y refresco de hilos viaja en un `tea.Cmd` con
+`context.Context` que devuelve un mensaje tipado.
 
 ```mermaid
 flowchart TB
@@ -601,10 +622,17 @@ flowchart TB
   A --> I["inspector.Model"]
   A --> PT["processtable.Model"]
   A --> PD["processdetail.Model"]
+  A --> CP["cpupanel.Model"]
+  A --> MP["mempanel.Model"]
+  CP --> CH[chart]
+  MP --> CH
   A --> K[keymap]
   A --> S[styles]
   T -->|"Snapshot(ctx) / Kill(ctx, ProcessRef, signal)"| P["ports.MonitorService"]
-  PT -->|"SystemSnapshot(ctx) / Threads(ctx, ref)"| Y["ports.SystemService"]
+  PT -->|"SystemSnapshot(ctx)"| Y["ports.SystemService"]
+  CP -->|"SystemSnapshot(ctx)"| Y
+  MP -->|"SystemSnapshot(ctx)"| Y
+  PD -->|"Threads(ctx, ref)"| Y
   M -->|"--dump-system"| Y
   L -.->|implementa| P
   O["procfs.Service (!linux)"] -.->|implementa| P
@@ -686,8 +714,13 @@ la vía de merge, y el tag lo crea el usuario.
 - **Sistema acotado:** 2048 hilos por proceso, 4096 grupos y 4 KiB de `cgroup`
   y de `exe`; el snapshot de sistema también propaga `Truncated`.
 - **Vista de procesos:** la agrupación por programa es heurística
-  (ejecutable/script/ruta/nombre); los hilos del kernel se ocultan y el detalle
-  de hilos muestra CPU acumulada, no un porcentaje por hilo.
+  (ejecutable/script/ruta/nombre) y los hilos del kernel se ocultan.
+- **Histórico en memoria:** las gráficas guardan 60 muestras de 1 s; al
+  reiniciar se pierden y no hay zoom ni ventana configurable.
+- **Hilos:** el porcentaje por hilo solo se refresca para el proceso
+  seleccionado y depende del delta entre dos lecturas; la primera muestra no
+  tiene porcentaje. Leer los hilos de un proceso grande cuesta una lectura de
+  `stat` por hilo (tope de 2048).
 - **Solo Linux:** el resto de sistemas compilan y muestran `sistema no
   soportado`.
 

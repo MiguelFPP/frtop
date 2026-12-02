@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/lipgloss/v2"
 
@@ -22,6 +23,27 @@ func (f fakeSystem) SystemSnapshot(context.Context) (domain.SystemSnapshot, erro
 
 func (f fakeSystem) Threads(context.Context, domain.ProcessRef) ([]domain.ThreadInfo, error) {
 	return f.threads, f.err
+}
+
+// sequenceSystem serves one thread sample per call, so a test can build a delta.
+type sequenceSystem struct {
+	samples [][]domain.ThreadInfo
+	calls   int
+}
+
+func (s *sequenceSystem) SystemSnapshot(context.Context) (domain.SystemSnapshot, error) {
+	return domain.SystemSnapshot{}, nil
+}
+
+func (s *sequenceSystem) Threads(context.Context, domain.ProcessRef) ([]domain.ThreadInfo, error) {
+	if len(s.samples) == 0 {
+		return nil, nil
+	}
+
+	index := min(s.calls, len(s.samples)-1)
+	s.calls++
+
+	return s.samples[index], nil
 }
 
 func sampleGroup() (domain.ProcessGroup, []domain.Process) {
@@ -82,6 +104,47 @@ func TestProcessThreads(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Errorf("view lacks %q:\n%s", want, view)
 		}
+	}
+}
+
+func TestThreadCPUPercent(t *testing.T) {
+	group, processes := sampleGroup()
+	system := &sequenceSystem{samples: [][]domain.ThreadInfo{
+		{{TID: 100, Name: "chrome", State: domain.ProcessRunning, StartTicks: 10, CPUTicks: 100}},
+		{{TID: 100, Name: "chrome", State: domain.ProcessRunning, StartTicks: 10, CPUTicks: 200}},
+	}}
+
+	m := New(keymap.Default(), system)
+	m.SetBounds(0, 0, 60, 20)
+
+	cmd := m.SetData(Data{
+		Group: group, Process: processes[0], IsProcess: true, OK: true,
+		SnapshotAt: time.Unix(1, 0),
+		Report:     domain.CPUReport{CurTotalTicks: 1000, NCpu: 2},
+	})
+	if cmd == nil {
+		t.Fatal("the first snapshot must read the threads")
+	}
+	next, _ := m.Update(cmd())
+	m = next
+
+	if !strings.Contains(m.View(), "cpu —") {
+		t.Errorf("the first thread sample has no delta:\n%s", m.View())
+	}
+
+	cmd = m.SetData(Data{
+		Group: group, Process: processes[0], IsProcess: true, OK: true,
+		SnapshotAt: time.Unix(2, 0),
+		Report:     domain.CPUReport{CurTotalTicks: 1300, NCpu: 2},
+	})
+	if cmd == nil {
+		t.Fatal("a new snapshot must read the threads again")
+	}
+	next, _ = m.Update(cmd())
+	m = next
+
+	if !strings.Contains(m.View(), "cpu 66.7%") {
+		t.Errorf("the thread percentage is missing:\n%s", m.View())
 	}
 }
 

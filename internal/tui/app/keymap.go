@@ -19,7 +19,6 @@ func helpLines(keys keymap.Registry) []string {
 	}
 
 	lines = append(lines, styles.HelpKey.Render("esc")+"  "+styles.ModalHint.Render("cerrar la ayuda"))
-	lines = append(lines, "")
 	lines = append(lines, styles.ModalHint.Render("procesos: "+keys.Label(keymap.ActionProcessesToggle)+
 		" expande el grupo, "+keys.Label(keymap.ActionProcessesSort)+" cambia el orden, "+
 		keys.Label(keymap.ActionProcessesFilter)+" filtra, "+keys.Label(keymap.ActionProcessesKill)+
@@ -29,9 +28,6 @@ func helpLines(keys keymap.Registry) []string {
 		keys.Label(keymap.ActionPortsTerm)+" con SIGTERM"))
 	lines = append(lines, styles.ModalHint.Render("detalle: "+keys.Label(keymap.ActionFocusNext)+" cambia el foco y "+
 		keys.Label(keymap.ActionInspectorUp)+"/"+keys.Label(keymap.ActionInspectorDown)+" lo desplazan"))
-	lines = append(lines, styles.ModalHint.Render("layout: "+keys.Label(keymap.ActionToggleInspector)+
-		" minimiza o muestra el detalle, "+keys.Label(keymap.ActionSplitShrink)+"/"+
-		keys.Label(keymap.ActionSplitGrow)+" redimensionan la tabla"))
 
 	return lines
 }
