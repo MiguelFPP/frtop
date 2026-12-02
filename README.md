@@ -13,6 +13,9 @@ saneamiento de la salida, configuración JSON, cuatro temas y chrome de tres
 filas. La suite, el entorno dockerizado y el CI están listos para construir
 encima.
 
+La fase F01 añade el núcleo de datos del sistema (CPU, memoria, todos los
+procesos e hilos agrupados por programa); la vista de procesos llegará en F02.
+
 ## Alcance de esta base
 
 `frtop` nace como proyecto propio a partir de `tui-port` v0.2.0 (MIT, mismo
@@ -73,6 +76,26 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
 - **Escaneos acotados:** límites de dominio para sockets, procesos, descriptores
   por proceso, cmdline y tamaño de cada tabla de `/proc/net`.
 
+## Núcleo de sistema (F01)
+
+La capa de datos del sistema vive en `domain`, el puerto `ports.SystemService`
+y el adaptador `procfs`. Todavía no tiene vista propia: se inspecciona con
+`--dump-system`.
+
+- CPU global y por núcleo desde `/proc/stat`, con porcentajes por delta entre
+  snapshots. Un núcleo saturado cuenta como 100 %.
+- Memoria desde `/proc/meminfo`: usada, disponible, caché, buffers y swap.
+- Todos los procesos del host, no solo los dueños de un socket, con estado,
+  RSS, swap, hilos, `exe`, cgroup y ticks de CPU.
+- Agrupación por programa: ejecutable; para intérpretes (`node`, `python`,
+  `java`, shells) el script o `.jar`; y fallback a ruta o nombre. Los hilos del
+  kernel se marcan y quedarán ocultos por defecto.
+- Hilos bajo demanda del proceso seleccionado, con un tope de 2048.
+
+```bash
+frtop --dump-system | jq '.groups[] | {label, process_count, total_rss}'
+```
+
 ## Permisos: la parte que importa
 
 Las tablas `/proc/net/{tcp,tcp6,udp,udp6}` son legibles por cualquier usuario,
@@ -129,12 +152,12 @@ el workflow de release fija GoReleaser v2.20.2.
 ```
 frtop/
 ├── .github/workflows/        # ci.yml (test + vet) y release.yml (tags v*)
-├── cmd/frtop/             # composition root: flags, cableado y arranque
+├── cmd/frtop/                # composition root: flags, cableado y arranque
 ├── internal/
 │   ├── adapters/procfs/      # adaptador Linux sobre /proc + stub !linux
 │   ├── config/               # flags, env, archivo JSON y escritura atómica
-│   ├── domain/               # socket, proceso, snapshot, límites y errores
-│   ├── ports/                # puerto MonitorService
+│   ├── domain/               # socket, proceso, CPU, memoria, grupos y límites
+│   ├── ports/                # MonitorService y SystemService
 │   └── tui/
 │       ├── app/              # modelo raíz, pestañas, layout, foco y ratón
 │       ├── components/       # porttable e inspector
@@ -334,6 +357,7 @@ o `t` sobre el proceso que se quiera cerrar.
 | `--version` | — | Imprime `frtop 0.1.0` (en releases añade el commit) y sale con código 0 |
 | `--list-themes` | — | Lista los temas y marca el default; no lee el archivo de configuración |
 | `--list-keys` | — | Lista acción, scope, teclas efectivas y si son configurables o fijas (TSV) |
+| `--dump-system` | — | Imprime un snapshot JSON de CPU, memoria, procesos y grupos; no lee la configuración ni arranca la TUI |
 | `--config FILE` | `$XDG_CONFIG_HOME/frtop/config.json` | Archivo JSON; si se indica explícitamente debe existir |
 | `--theme NAME` | `tokyonight-night` | Tema de color; un nombre fuera del catálogo es un error que lista los válidos |
 | `--init-config` | — | Escribe el archivo base en la ruta resuelta, imprime la ruta y sale |
@@ -521,9 +545,10 @@ teclas efectivas.
 Arquitectura **hexagonal (puertos y adaptadores)** para el I/O y **Elm
 Architecture (MVU)** para la TUI; `main` es el único composition root. El
 adaptador `procfs` lee `/proc` y resuelve el dueño de cada socket; la UI solo
-conoce `ports.MonitorService`. `Update`/`View` no hacen I/O: cada lectura y cada
-señal viaja en un `tea.Cmd` con `context.Context` que devuelve un mensaje
-tipado.
+conoce `ports.MonitorService`. El snapshot de sistema usa `ports.SystemService`
+y de momento se consume con `--dump-system`. `Update`/`View` no hacen I/O: cada
+lectura y cada señal viaja en un `tea.Cmd` con `context.Context` que devuelve
+un mensaje tipado.
 
 ```mermaid
 flowchart TB
@@ -535,13 +560,17 @@ flowchart TB
   A --> K[keymap]
   A --> S[styles]
   T -->|"Snapshot(ctx) / Kill(ctx, ProcessRef, signal)"| P["ports.MonitorService"]
+  M -->|"--dump-system"| Y["ports.SystemService"]
   L -.->|implementa| P
   O["procfs.Service (!linux)"] -.->|implementa| P
+  L -.->|implementa| Y
+  O -.->|implementa| Y
 ```
 
 Los detalles de implementación viven junto al código: el formato de `/proc`, los
 límites y las guardas de señal están en `internal/adapters/procfs/`,
-`internal/domain/limits.go` y `internal/ports/monitor.go`.
+`internal/domain/limits.go` y `internal/ports/` (`MonitorService` y
+`SystemService`).
 
 ## Comandos
 
@@ -609,6 +638,8 @@ la vía de merge, y el tag lo crea el usuario.
 - **Escaneo acotado:** se leen como máximo 8192 sockets, 8192 procesos y 4096
   descriptores por proceso; el snapshot marca `Truncated` cuando se alcanza un
   límite, aunque hoy ninguna vista lo muestra.
+- **Sistema acotado:** 2048 hilos por proceso, 4096 grupos y 4 KiB de `cgroup`
+  y de `exe`; el snapshot de sistema también propaga `Truncated`.
 - **Solo Linux:** el resto de sistemas compilan y muestran `sistema no
   soportado`.
 
