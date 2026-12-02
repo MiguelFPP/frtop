@@ -19,7 +19,7 @@ const (
 
 	// titleLabel is the centred title of the top bar and moduleLabel the name the
 	// status bar shows on the left.
-	titleLabel  = "frtop — monitor de puertos"
+	titleLabel  = "frtop — monitor del sistema"
 	moduleLabel = "frtop"
 
 	// tabControls are the right-aligned shortcuts of the tab row; the inspector
@@ -53,17 +53,20 @@ func (m *Model) resize() {
 		contentW = max(tableW-2, 0)
 	}
 	m.table.SetBounds(0, headerRows, contentW, body)
+	m.processes.SetBounds(0, headerRows, contentW, body)
 	m.tableRect = image.Rect(0, headerRows, contentW, headerRows+body)
 
 	if split {
 		inspectorW := max(width-tableW-1, 0)
 		m.detail.SetBounds(tableW+1, headerRows, inspectorW, body)
+		m.processDetail.SetBounds(tableW+1, headerRows, inspectorW, body)
 		m.inspectorRect = image.Rect(tableW+1, headerRows, tableW+1+inspectorW, headerRows+body)
 	} else {
 		// A hidden or cramped pane keeps the geometry of its visible form, so its
 		// viewport does not collapse while it is out of sight.
 		hiddenW := splitWidth(width, m.splitWidth)
 		m.detail.SetBounds(hiddenW, headerRows, max(width-hiddenW, 0), body)
+		m.processDetail.SetBounds(hiddenW, headerRows, max(width-hiddenW, 0), body)
 		m.inspectorRect = image.Rectangle{}
 	}
 
@@ -196,17 +199,25 @@ func (m Model) titleLine(width int) string {
 // body renders the table, the one-cell divider and the detail pane, always
 // exactly bodyHeight rows high and without frames.
 func (m Model) body(width, height int) []string {
+	if m.tab.IsProcesses() {
+		return m.composeBody(m.processes.View(), m.processDetail.View(), width, height)
+	}
+
+	return m.composeBody(m.table.View(), m.detail.View(), width, height)
+}
+
+func (m Model) composeBody(table, detail string, width, height int) []string {
 	rows := bodyHeight(height)
 	if !m.canSplit() {
-		return fitBox(m.table.View(), width, rows)
+		return fitBox(table, width, rows)
 	}
 
 	tableW := m.tableWidthNow(width)
 	contentW := max(tableW-2, 0)
 	inspectorW := max(width-tableW-1, 0)
 
-	tableLines := fitBox(m.table.View(), contentW, rows)
-	inspectorLines := fitBox(m.detail.View(), inspectorW, rows)
+	tableLines := fitBox(table, contentW, rows)
+	inspectorLines := fitBox(detail, inspectorW, rows)
 
 	divider := styles.Divider
 	if m.dragging {
@@ -292,6 +303,22 @@ func (m Model) statusLeft(room int) string {
 // statusParts is the compact summary of the last good snapshot: the port total
 // keeps its colon, the rest are counted nouns.
 func (m Model) statusParts() []string {
+	if m.tab.IsProcesses() {
+		summary := m.processes.Summary()
+		cpu := "cpu —"
+		if summary.HasCPU {
+			cpu = fmt.Sprintf("cpu %.0f%%", summary.CPUPercent)
+		}
+
+		return []string{
+			fmt.Sprintf("procesos: %d", summary.Processes),
+			fmt.Sprintf("%d grupos", summary.Groups),
+			cpu,
+			fmt.Sprintf("ram %.0f%%", summary.Memory.UsedPercent()),
+			fmt.Sprintf("%d hilos", summary.Threads),
+		}
+	}
+
 	counts := m.table.Counts()
 
 	return []string{
@@ -318,8 +345,13 @@ func (m Model) statusModule(parts []string) string {
 // statusHints lists the primary shortcut of the focus, the help and the quit
 // actions on the right of the status bar.
 func (m Model) statusHints() string {
+	first := m.hint(keymap.ActionFocusNext, "foco")
+	if m.tab.IsProcesses() {
+		first = m.hint(keymap.ActionProcessesToggle, "expandir")
+	}
+
 	parts := []string{
-		m.hint(keymap.ActionFocusNext, "foco"),
+		first,
 		m.hint(keymap.ActionHelp, "ayuda"),
 		m.hint(keymap.ActionQuit, "salir"),
 	}

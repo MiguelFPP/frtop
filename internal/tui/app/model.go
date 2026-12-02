@@ -15,6 +15,8 @@ import (
 	"github.com/MiguelFPP/frtop/internal/ports"
 	"github.com/MiguelFPP/frtop/internal/tui/components/inspector"
 	"github.com/MiguelFPP/frtop/internal/tui/components/porttable"
+	"github.com/MiguelFPP/frtop/internal/tui/components/processdetail"
+	"github.com/MiguelFPP/frtop/internal/tui/components/processtable"
 	"github.com/MiguelFPP/frtop/internal/tui/keymap"
 	"github.com/MiguelFPP/frtop/internal/tui/styles"
 	"github.com/MiguelFPP/frtop/internal/tui/textsafe"
@@ -47,15 +49,21 @@ const (
 type Tab uint8
 
 const (
-	ListenTab Tab = iota
+	ProcessesTab Tab = iota
+	ListenTab
 	ConnectedTab
 	AllTab
 
-	tabCount = 3
+	tabCount = 4
 )
 
 // tabLabels are the rendered labels, shared by the tab row and its hit-testing.
-var tabLabels = [tabCount]string{ListenTab: " 1 Listen ", ConnectedTab: " 2 Conectadas ", AllTab: " 3 Todas "}
+var tabLabels = [tabCount]string{
+	ProcessesTab: " 1 Procesos ",
+	ListenTab:    " 2 Listen ",
+	ConnectedTab: " 3 Conectadas ",
+	AllTab:       " 4 Todas ",
+}
 
 func (t Tab) String() string {
 	if t >= tabCount {
@@ -63,6 +71,11 @@ func (t Tab) String() string {
 	}
 
 	return strings.TrimSpace(tabLabels[t])
+}
+
+// IsProcesses reports whether the tab shows the process table.
+func (t Tab) IsProcesses() bool {
+	return t == ProcessesTab
 }
 
 // Scope is the filter the tab applies to the socket table.
@@ -90,6 +103,7 @@ const (
 type Deps struct {
 	Config  config.Config
 	Monitor ports.MonitorService
+	System  ports.SystemService
 	Keys    keymap.Registry
 	Version string
 
@@ -100,11 +114,13 @@ type Deps struct {
 
 // Model is the root model: it owns the tabs, the layout, the focus and the toasts.
 type Model struct {
-	cfg     config.Config
-	keys    keymap.Registry
-	version string
-	table   porttable.Model
-	detail  inspector.Model
+	cfg           config.Config
+	keys          keymap.Registry
+	version       string
+	table         porttable.Model
+	detail        inspector.Model
+	processes     processtable.Model
+	processDetail processdetail.Model
 
 	tab   Tab
 	focus Focus
@@ -158,7 +174,9 @@ func New(deps Deps) Model {
 		version:            deps.Version,
 		table:              porttable.New(porttable.Deps{Monitor: deps.Monitor, Keys: keys}),
 		detail:             inspector.New(keys),
-		tab:                ListenTab,
+		processes:          processtable.New(processtable.Deps{System: deps.System, Monitor: deps.Monitor, Keys: keys}),
+		processDetail:      processdetail.New(keys, deps.System),
+		tab:                ProcessesTab,
 		focus:              FocusTable,
 		width:              defaultWidth,
 		height:             defaultHeight,
@@ -174,9 +192,9 @@ func New(deps Deps) Model {
 	return m
 }
 
-// Init starts the socket poller and the spinner.
+// Init starts both pollers and the spinner.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.table.Init(), m.spinner.Tick)
+	return tea.Batch(m.table.Init(), m.processes.Init(), m.spinner.Tick)
 }
 
 // Update routes one message: keys and mouse to the focused panel, the rest by fan-out.
@@ -222,9 +240,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.table, cmd = m.table.Update(msg)
 		cmds = append(cmds, cmd)
+		m.processes, cmd = m.processes.Update(msg)
+		cmds = append(cmds, cmd)
+		m.detail, cmd = m.detail.Update(msg)
+		cmds = append(cmds, cmd)
+		m.processDetail, cmd = m.processDetail.Update(msg)
+		cmds = append(cmds, cmd)
 	}
 
-	m.syncSelection()
+	cmds = append(cmds, m.syncSelection())
 	cmds = append(cmds, m.afterUpdate())
 
 	return m, tea.Batch(cmds...)
@@ -272,10 +296,24 @@ func (m Model) SplitWidth() int {
 	return m.splitWidth
 }
 
-// syncSelection feeds the detail pane with the selected socket of the table.
-func (m *Model) syncSelection() {
+// syncSelection feeds the detail pane of the active view.
+func (m *Model) syncSelection() tea.Cmd {
+	if m.tab.IsProcesses() {
+		selection := m.processes.Selection()
+
+		return m.processDetail.SetData(processdetail.Data{
+			Group:     selection.Group,
+			Process:   selection.Process,
+			IsProcess: selection.IsProcess,
+			OK:        selection.OK,
+			Report:    m.processes.CPUReport(),
+		})
+	}
+
 	socket, process, siblings, ok := m.table.Selection()
 	m.detail.SetSelection(socket, process, siblings, ok)
+
+	return nil
 }
 
 // handleKey applies the root keymap; stop means the returned command quits the program.
@@ -309,7 +347,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	}
 
 	// The filter input owns every key but ctrl+c, which never leaves the UI stuck.
-	if m.table.CapturesInput() {
+	if m.capturesInput() {
 		if key != "ctrl+c" {
 			return m.forwardKey(msg), false
 		}
@@ -333,6 +371,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.configOpen = true
 
 		return nil, false
+	case keymap.ActionTabProcesses:
+		return m.setTab(ProcessesTab), false
 	case keymap.ActionTabListen:
 		return m.setTab(ListenTab), false
 	case keymap.ActionTabConnected:
@@ -357,8 +397,22 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 // forwardKey sends a key to the panel that owns the focus.
 func (m *Model) forwardKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.focus == FocusInspector && !m.inspectorCollapsed {
+		if m.tab.IsProcesses() {
+			next, cmd := m.processDetail.Update(msg)
+			m.processDetail = next
+
+			return cmd
+		}
+
 		next, cmd := m.detail.Update(msg)
 		m.detail = next
+
+		return cmd
+	}
+
+	if m.tab.IsProcesses() {
+		next, cmd := m.processes.Update(msg)
+		m.processes = next
 
 		return cmd
 	}
@@ -367,6 +421,15 @@ func (m *Model) forwardKey(msg tea.KeyPressMsg) tea.Cmd {
 	m.table = next
 
 	return cmd
+}
+
+// capturesInput reports whether the active view's filter owns the keyboard.
+func (m Model) capturesInput() bool {
+	if m.tab.IsProcesses() {
+		return m.processes.CapturesInput()
+	}
+
+	return m.table.CapturesInput()
 }
 
 // handleClick routes a click to the tabs, the inspector button, the splitter or a row.
@@ -401,8 +464,22 @@ func (m *Model) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 	m.focus = panel
 
 	if panel == FocusTable {
+		if m.tab.IsProcesses() {
+			next, cmd := m.processes.Update(msg)
+			m.processes = next
+
+			return cmd
+		}
+
 		next, cmd := m.table.Update(msg)
 		m.table = next
+
+		return cmd
+	}
+
+	if m.tab.IsProcesses() {
+		next, cmd := m.processDetail.Update(msg)
+		m.processDetail = next
 
 		return cmd
 	}
@@ -485,8 +562,22 @@ func (m *Model) handleWheel(msg tea.MouseWheelMsg) tea.Cmd {
 	m.focus = panel
 
 	if panel == FocusInspector {
+		if m.tab.IsProcesses() {
+			next, cmd := m.processDetail.Update(msg)
+			m.processDetail = next
+
+			return cmd
+		}
+
 		next, cmd := m.detail.Update(msg)
 		m.detail = next
+
+		return cmd
+	}
+
+	if m.tab.IsProcesses() {
+		next, cmd := m.processes.Update(msg)
+		m.processes = next
 
 		return cmd
 	}
@@ -531,7 +622,9 @@ func (m *Model) setTab(tab Tab) tea.Cmd {
 	}
 
 	m.tab = tab
-	m.table.SetScope(tab.Scope())
+	if !tab.IsProcesses() {
+		m.table.SetScope(tab.Scope())
+	}
 	m.focus = FocusTable
 	m.resize()
 
@@ -664,13 +757,21 @@ func (m *Model) syncToast() tea.Cmd {
 	return tea.Tick(toastTTL, func(time.Time) tea.Msg { return toastExpiredMsg{seq: seq} })
 }
 
-// currentError returns the first active error of the panels.
+// currentError returns the first active error of the active view.
 func (m Model) currentError() error {
+	if m.tab.IsProcesses() {
+		return m.processes.Err()
+	}
+
 	return m.table.Err()
 }
 
-// loading reports whether the table is still reading.
+// loading reports whether the active view is still reading.
 func (m Model) loading() bool {
+	if m.tab.IsProcesses() {
+		return m.processes.Loading()
+	}
+
 	return m.table.Loading()
 }
 

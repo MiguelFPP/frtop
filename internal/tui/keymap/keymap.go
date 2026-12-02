@@ -18,6 +18,7 @@ type Scope string
 // Scopes of the application.
 const (
 	ScopeRoot      Scope = "root"
+	ScopeProcesses Scope = "processes"
 	ScopePorts     Scope = "ports"
 	ScopeInspector Scope = "inspector"
 	ScopeFilter    Scope = "filter"
@@ -31,6 +32,7 @@ const (
 	ActionQuit            Action = "quit"
 	ActionHelp            Action = "help"
 	ActionConfig          Action = "config"
+	ActionTabProcesses    Action = "tab_processes"
 	ActionTabListen       Action = "tab_listen"
 	ActionTabConnected    Action = "tab_connected"
 	ActionTabAll          Action = "tab_all"
@@ -39,6 +41,25 @@ const (
 	ActionToggleInspector Action = "toggle_inspector"
 	ActionSplitShrink     Action = "split_shrink"
 	ActionSplitGrow       Action = "split_grow"
+)
+
+// Actions of the processes table scope.
+const (
+	ActionProcessesUp       Action = "processes_up"
+	ActionProcessesDown     Action = "processes_down"
+	ActionProcessesPageUp   Action = "processes_page_up"
+	ActionProcessesPageDown Action = "processes_page_down"
+	ActionProcessesHome     Action = "processes_home"
+	ActionProcessesEnd      Action = "processes_end"
+	ActionProcessesToggle   Action = "processes_toggle"
+	ActionProcessesExpand   Action = "processes_expand"
+	ActionProcessesCollapse Action = "processes_collapse"
+	ActionProcessesSort     Action = "processes_sort"
+	ActionProcessesFilter   Action = "processes_filter"
+	ActionProcessesClear    Action = "processes_clear_filter"
+	ActionProcessesKill     Action = "processes_kill"
+	ActionProcessesTerm     Action = "processes_term"
+	ActionProcessesRefresh  Action = "processes_refresh"
 )
 
 // Actions of the ports table scope.
@@ -210,14 +231,32 @@ var catalog = []Binding{
 	{Action: ActionQuit, Scope: ScopeRoot, Keys: []string{"q"}, FixedKeys: []string{"ctrl+c"}, Desc: "salir de la aplicación", Configurable: true},
 	{Action: ActionHelp, Scope: ScopeRoot, Keys: []string{"?"}, Desc: "abrir la ayuda", Configurable: true},
 	{Action: ActionConfig, Scope: ScopeRoot, Keys: []string{","}, Desc: "ver la configuración", Configurable: true},
-	{Action: ActionTabListen, Scope: ScopeRoot, Keys: []string{"1"}, Desc: "pestaña de puertos a la escucha", Configurable: true},
-	{Action: ActionTabConnected, Scope: ScopeRoot, Keys: []string{"2"}, Desc: "pestaña de conexiones", Configurable: true},
-	{Action: ActionTabAll, Scope: ScopeRoot, Keys: []string{"3"}, Desc: "pestaña con todos los sockets", Configurable: true},
+	{Action: ActionTabProcesses, Scope: ScopeRoot, Keys: []string{"1"}, Desc: "pestaña de procesos", Configurable: true},
+	{Action: ActionTabListen, Scope: ScopeRoot, Keys: []string{"2"}, Desc: "pestaña de puertos a la escucha", Configurable: true},
+	{Action: ActionTabConnected, Scope: ScopeRoot, Keys: []string{"3"}, Desc: "pestaña de conexiones", Configurable: true},
+	{Action: ActionTabAll, Scope: ScopeRoot, Keys: []string{"4"}, Desc: "pestaña con todos los sockets", Configurable: true},
 	{Action: ActionFocusNext, Scope: ScopeRoot, Keys: []string{"tab"}, Desc: "siguiente panel", Configurable: true},
 	{Action: ActionFocusPrev, Scope: ScopeRoot, Keys: []string{"shift+tab"}, Desc: "panel anterior", Configurable: true},
 	{Action: ActionToggleInspector, Scope: ScopeRoot, Keys: []string{"f2"}, Desc: "minimizar o mostrar el detalle", Configurable: true},
 	{Action: ActionSplitShrink, Scope: ScopeRoot, Keys: []string{"shift+left"}, Desc: "reducir el ancho de la tabla", Configurable: true},
 	{Action: ActionSplitGrow, Scope: ScopeRoot, Keys: []string{"shift+right"}, Desc: "ampliar el ancho de la tabla", Configurable: true},
+
+	// processes
+	{Action: ActionProcessesUp, Scope: ScopeProcesses, Keys: []string{"up", "k"}, Desc: "subir", Configurable: true},
+	{Action: ActionProcessesDown, Scope: ScopeProcesses, Keys: []string{"down", "j"}, Desc: "bajar", Configurable: true},
+	{Action: ActionProcessesPageUp, Scope: ScopeProcesses, Keys: []string{"pgup"}, Desc: "página arriba", Configurable: true},
+	{Action: ActionProcessesPageDown, Scope: ScopeProcesses, Keys: []string{"pgdown"}, Desc: "página abajo", Configurable: true},
+	{Action: ActionProcessesHome, Scope: ScopeProcesses, Keys: []string{"home"}, Desc: "inicio de la tabla", Configurable: true},
+	{Action: ActionProcessesEnd, Scope: ScopeProcesses, Keys: []string{"end"}, Desc: "fin de la tabla", Configurable: true},
+	{Action: ActionProcessesToggle, Scope: ScopeProcesses, Keys: []string{"enter", "space"}, Desc: "expandir o contraer el grupo", Configurable: true},
+	{Action: ActionProcessesExpand, Scope: ScopeProcesses, Keys: []string{"right"}, Desc: "expandir el grupo", Configurable: true},
+	{Action: ActionProcessesCollapse, Scope: ScopeProcesses, Keys: []string{"left"}, Desc: "contraer el grupo", Configurable: true},
+	{Action: ActionProcessesSort, Scope: ScopeProcesses, Keys: []string{"s"}, Desc: "cambiar el orden", Configurable: true},
+	{Action: ActionProcessesFilter, Scope: ScopeProcesses, Keys: []string{"/"}, Desc: "filtrar", Configurable: true},
+	{Action: ActionProcessesClear, Scope: ScopeProcesses, Keys: []string{"esc"}, Desc: "limpiar el filtro", Configurable: true},
+	{Action: ActionProcessesKill, Scope: ScopeProcesses, Keys: []string{"x"}, Desc: "matar el proceso con SIGKILL", Configurable: true},
+	{Action: ActionProcessesTerm, Scope: ScopeProcesses, Keys: []string{"t"}, Desc: "terminar el proceso con SIGTERM", Configurable: true},
+	{Action: ActionProcessesRefresh, Scope: ScopeProcesses, Keys: []string{"r"}, Desc: "refrescar ahora", Configurable: true},
 
 	// ports
 	{Action: ActionPortsUp, Scope: ScopePorts, Keys: []string{"up", "k"}, Desc: "subir", Configurable: true},
