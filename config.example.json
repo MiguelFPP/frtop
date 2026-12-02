@@ -1,5 +1,6 @@
 {
   "theme": "catppuccin-mocha",
+  "group_by": "name",
   "split_width": 44,
   "split_collapsed": false,
   "keys": {

@@ -88,7 +88,7 @@ func run() error {
 	}
 
 	if cfg.DumpSystem {
-		service, err := procfs.New("")
+		service, err := procfs.NewWithOptions("", procfs.Options{GroupBy: groupStrategy(cfg.GroupBy)})
 		if err != nil {
 			return err
 		}
@@ -124,7 +124,7 @@ func run() error {
 	// A missing /proc is not fatal: the tables show an actionable state instead.
 	var monitor ports.MonitorService
 	var system ports.SystemService
-	if service, err := procfs.New(""); err == nil {
+	if service, err := procfs.NewWithOptions("", procfs.Options{GroupBy: groupStrategy(cfg.GroupBy)}); err == nil {
 		monitor = service
 		system = service
 	}
@@ -217,12 +217,14 @@ func printConfig(w io.Writer, cfg config.Config) error {
 	out := struct {
 		ConfigPath     string              `json:"config_path"`
 		Theme          string              `json:"theme"`
+		GroupBy        string              `json:"group_by"`
 		SplitWidth     int                 `json:"split_width"`
 		SplitCollapsed bool                `json:"split_collapsed"`
 		Keys           map[string][]string `json:"keys"`
 	}{
 		ConfigPath:     cfg.ConfigPath,
 		Theme:          name,
+		GroupBy:        string(groupStrategy(cfg.GroupBy)),
 		SplitWidth:     max(cfg.SplitWidth, 0),
 		SplitCollapsed: cfg.SplitCollapsed,
 		Keys:           keys,
@@ -235,6 +237,17 @@ func printConfig(w io.Writer, cfg config.Config) error {
 	}
 
 	return nil
+}
+
+// groupStrategy maps the validated config value to the domain type, falling
+// back to the default if an empty Config reaches the wiring.
+func groupStrategy(value string) domain.GroupStrategy {
+	strategy, ok := domain.GroupStrategyOf(value)
+	if !ok {
+		return domain.DefaultGroupStrategy
+	}
+
+	return strategy
 }
 
 // printSystem writes one system snapshot as indented JSON.
