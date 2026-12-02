@@ -75,6 +75,28 @@ func buildSystemFixture(t *testing.T) string {
 	writeFixture(t, filepath.Join(chrome, "stat"), systemStatFile(100, "chrome", 'R', 1, 100, 50, 4, 5000, 100))
 	writeFixture(t, filepath.Join(chrome, "cmdline"), "chrome\x00--type=browser\x00")
 	writeFixture(t, filepath.Join(chrome, "cgroup"), "0::/user.slice/app-flatpak-chrome.scope\n")
+	writeFixture(t, filepath.Join(chrome, "io"),
+		"rchar: 4096\n"+
+			"wchar: 2048\n"+
+			"syscr: 10\n"+
+			"syscw: 5\n"+
+			"read_bytes: 1048576\n"+
+			"write_bytes: 524288\n"+
+			"cancelled_write_bytes: 0\n")
+	writeFixture(t, filepath.Join(chrome, "smaps_rollup"),
+		"Rss:             1024 kB\n"+
+			"Pss:              700 kB\n"+
+			"Pss_Anon:         500 kB\n"+
+			"Pss_File:         150 kB\n"+
+			"Pss_Shmem:         50 kB\n"+
+			"Shared_Clean:     100 kB\n"+
+			"Shared_Dirty:      20 kB\n"+
+			"Private_Clean:    500 kB\n"+
+			"Private_Dirty:     80 kB\n"+
+			"Referenced:       900 kB\n"+
+			"Anonymous:        600 kB\n"+
+			"Swap:              32 kB\n"+
+			"SwapPss:           16 kB\n")
 	linkFixture(t, filepath.Join(chrome, "exe"), "/opt/chrome/chrome")
 	writeFixture(t, filepath.Join(chrome, "task", "100", "stat"), systemStatFile(100, "chrome", 'S', 1, 60, 20, 1, 5000, 10))
 	writeFixture(t, filepath.Join(chrome, "task", "101", "stat"), systemStatFile(101, "renderer", 'S', 1, 40, 30, 1, 5001, 10))
@@ -115,9 +137,15 @@ func buildSystemFixture(t *testing.T) string {
 func newSystemFixtureService(t *testing.T) *Service {
 	t.Helper()
 
-	service, err := New(buildSystemFixture(t))
+	return newSystemFixtureServiceWith(t, Options{})
+}
+
+func newSystemFixtureServiceWith(t *testing.T, opts Options) *Service {
+	t.Helper()
+
+	service, err := NewWithOptions(buildSystemFixture(t), opts)
 	if err != nil {
-		t.Fatalf("New() error = %v", err)
+		t.Fatalf("NewWithOptions() error = %v", err)
 	}
 	service.users = &userCache{
 		lookup:  func(id string) (string, error) { return "user-" + id, nil },
@@ -163,6 +191,9 @@ func TestSystemSnapshot(t *testing.T) {
 	}
 	if chrome.Exe != "/opt/chrome/chrome" || chrome.Cgroup != "/user.slice/app-flatpak-chrome.scope" {
 		t.Errorf("chrome metadata = exe %q cgroup %q", chrome.Exe, chrome.Cgroup)
+	}
+	if !chrome.HasIO || chrome.ReadBytes != 1048576 || chrome.WriteBytes != 524288 {
+		t.Errorf("chrome io = %+v, want 1 MiB read and 512 KiB written", chrome)
 	}
 	if len(chrome.Args) != 2 || chrome.Args[0] != "chrome" || chrome.Args[1] != "--type=browser" {
 		t.Errorf("chrome args = %v, want the two cmdline arguments", chrome.Args)
@@ -263,6 +294,128 @@ func TestThreadsGuards(t *testing.T) {
 	}
 }
 
+func TestMemory(t *testing.T) {
+	service := newSystemFixtureService(t)
+
+	detail, err := service.Memory(context.Background(), domain.ProcessRef{PID: 100, StartTicks: 5000})
+	if err != nil {
+		t.Fatalf("Memory() error = %v", err)
+	}
+
+	if detail.RSS != 1024*1024 || detail.PSS != 700*1024 || detail.PSSAnon != 500*1024 {
+		t.Errorf("detail = %+v, want rss 1 MiB and pss 700 KiB", detail)
+	}
+	if detail.Shared() != 120*1024 || detail.Private() != 580*1024 {
+		t.Errorf("shared/private = %d/%d, want 120 KiB/580 KiB", detail.Shared(), detail.Private())
+	}
+	if detail.Swap != 32*1024 || detail.SwapPSS != 16*1024 {
+		t.Errorf("swap = %d/%d, want 32 KiB/16 KiB", detail.Swap, detail.SwapPSS)
+	}
+}
+
+func TestMemoryGuards(t *testing.T) {
+	service := newSystemFixtureService(t)
+	ctx := context.Background()
+
+	if _, err := service.Memory(ctx, domain.ProcessRef{PID: 0}); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Errorf("pid 0 error = %v, want %v", err, domain.ErrInvalidArgument)
+	}
+	if _, err := service.Memory(ctx, domain.ProcessRef{PID: 100}); !errors.Is(err, domain.ErrProcessChanged) {
+		t.Errorf("missing start ticks error = %v, want %v", err, domain.ErrProcessChanged)
+	}
+	if _, err := service.Memory(ctx, domain.ProcessRef{PID: 100, StartTicks: 1}); !errors.Is(err, domain.ErrProcessChanged) {
+		t.Errorf("recycled pid error = %v, want %v", err, domain.ErrProcessChanged)
+	}
+	if _, err := service.Memory(ctx, domain.ProcessRef{PID: 101, StartTicks: 5100}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Errorf("missing smaps_rollup error = %v, want %v", err, domain.ErrUnavailable)
+	}
+}
+
+func TestSystemSnapshotGroupStrategies(t *testing.T) {
+	byName := newSystemFixtureServiceWith(t, Options{GroupBy: domain.GroupByName})
+
+	snapshot, err := byName.SystemSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("SystemSnapshot() error = %v", err)
+	}
+
+	groups := make(map[string]domain.ProcessGroup, len(snapshot.Groups))
+	for _, group := range snapshot.Groups {
+		groups[group.ID] = group
+	}
+
+	chrome, ok := groups["comm:chrome"]
+	if !ok || chrome.ProcessCount != 2 || chrome.Kind != domain.GroupName {
+		t.Errorf("comm:chrome = %+v (ok=%v), want two processes with kind name", chrome, ok)
+	}
+	if _, ok := groups["comm:cupsd"]; !ok {
+		t.Errorf("missing comm:cupsd group: %v", groups)
+	}
+
+	byCgroup := newSystemFixtureServiceWith(t, Options{GroupBy: domain.GroupByCgroup})
+
+	snapshot, err = byCgroup.SystemSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("SystemSnapshot() error = %v", err)
+	}
+
+	groups = make(map[string]domain.ProcessGroup, len(snapshot.Groups))
+	for _, group := range snapshot.Groups {
+		groups[group.ID] = group
+	}
+
+	chrome, ok = groups["cgroup:/user.slice/app-flatpak-chrome.scope"]
+	if !ok || chrome.ProcessCount != 2 || chrome.Kind != domain.GroupCgroup || chrome.Label != "app-flatpak-chrome.scope" {
+		t.Errorf("chrome cgroup = %+v (ok=%v), want two processes, kind cgroup and a base label", chrome, ok)
+	}
+	if _, ok := groups["cgroup:/system.slice/cups.service"]; !ok {
+		t.Errorf("missing cups cgroup: %v", groups)
+	}
+}
+
+func TestNewWithOptionsRejectsUnknownStrategy(t *testing.T) {
+	if _, err := NewWithOptions(buildSystemFixture(t), Options{GroupBy: "cmdline"}); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Errorf("NewWithOptions() error = %v, want %v", err, domain.ErrInvalidArgument)
+	}
+}
+
+func TestParseProcIO(t *testing.T) {
+	read, write, ok := parseProcIO([]byte(
+		"rchar: 1\n" +
+			"read_bytes: 1234\n" +
+			"write_bytes: 5678\n"))
+	if !ok || read != 1234 || write != 5678 {
+		t.Errorf("parseProcIO() = %d, %d, %v; want 1234, 5678, true", read, write, ok)
+	}
+
+	if _, _, ok := parseProcIO([]byte("rchar: 1\n")); ok {
+		t.Error("parseProcIO() without byte counters reported ok")
+	}
+}
+
+func TestParseSmapsRollup(t *testing.T) {
+	detail := parseSmapsRollup([]byte(
+		"Rss:              1024 kB\n" +
+			"Pss:               700 kB\n" +
+			"Pss_Anon:          500 kB\n" +
+			"Pss_File:          150 kB\n" +
+			"Pss_Shmem:          50 kB\n" +
+			"Shared_Clean:      100 kB\n" +
+			"Shared_Dirty:       20 kB\n" +
+			"Private_Clean:     500 kB\n" +
+			"Private_Dirty:      80 kB\n" +
+			"Swap:               32 kB\n" +
+			"SwapPss:            16 kB\n" +
+			"basura\n"))
+
+	if detail.RSS != 1024*1024 || detail.PSS != 700*1024 || detail.PSSAnon != 500*1024 || detail.PSSFile != 150*1024 || detail.PSSShmem != 50*1024 {
+		t.Errorf("pss fields = %+v", detail)
+	}
+	if detail.Shared() != 120*1024 || detail.Private() != 580*1024 || detail.Swap != 32*1024 || detail.SwapPSS != 16*1024 {
+		t.Errorf("shared/private/swap = %+v", detail)
+	}
+}
+
 func TestParseProcStat(t *testing.T) {
 	stat, ok := parseProcStat([]byte(systemStatFile(42, "odd ) name", 'D', 7, 11, 12, 3, 500, 9)))
 	if !ok {
@@ -349,6 +502,20 @@ func FuzzParseMeminfo(f *testing.F) {
 	f.Add([]byte("MemTotal: 1 kB\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		parseMeminfo(data)
+	})
+}
+
+func FuzzParseProcIO(f *testing.F) {
+	f.Add([]byte("read_bytes: 1\nwrite_bytes: 2\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		parseProcIO(data)
+	})
+}
+
+func FuzzParseSmapsRollup(f *testing.F) {
+	f.Add([]byte("Rss: 1 kB\nPss: 2 kB\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		parseSmapsRollup(data)
 	})
 }
 

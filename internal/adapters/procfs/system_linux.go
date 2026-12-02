@@ -22,6 +22,8 @@ import (
 const (
 	maxMeminfoBytes = 64 << 10
 	maxLoadavgBytes = 4 << 10
+	maxIOBytes      = 8 << 10
+	maxSmapsBytes   = 64 << 10
 )
 
 const (
@@ -97,7 +99,7 @@ func (s *Service) SystemSnapshot(ctx context.Context) (domain.SystemSnapshot, er
 		return domain.SystemSnapshot{}, err
 	}
 
-	groups, groupCut := domain.BuildProcessGroups(processes)
+	groups, groupCut := domain.BuildProcessGroupsBy(processes, s.groupBy)
 
 	return domain.SystemSnapshot{
 		TakenAt:   time.Now(),
@@ -177,6 +179,37 @@ func (s *Service) Threads(ctx context.Context, target domain.ProcessRef) ([]doma
 	sort.Slice(threads, func(i, j int) bool { return threads[i].TID < threads[j].TID })
 
 	return threads, nil
+}
+
+// Memory reads the proportional and shared memory accounting of one process
+// instance. The kernel walks the page tables, so it only runs for the process
+// the detail pane is showing.
+func (s *Service) Memory(ctx context.Context, target domain.ProcessRef) (domain.MemoryDetail, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.MemoryDetail{}, fmt.Errorf("procfs: Memory: %w", err)
+	}
+	if target.PID <= 0 {
+		return domain.MemoryDetail{}, fmt.Errorf("%w: pid %d", domain.ErrInvalidArgument, target.PID)
+	}
+	if target.StartTicks == 0 {
+		return domain.MemoryDetail{}, fmt.Errorf("%w: pid %d", domain.ErrProcessChanged, target.PID)
+	}
+
+	ticks, err := s.startTicks(target.PID)
+	if err != nil {
+		return domain.MemoryDetail{}, err
+	}
+	if ticks != target.StartTicks {
+		return domain.MemoryDetail{}, fmt.Errorf("%w: pid %d", domain.ErrProcessChanged, target.PID)
+	}
+
+	path := filepath.Join(s.root, strconv.Itoa(target.PID), "smaps_rollup")
+	data, _, err := readCapped(path, maxSmapsBytes)
+	if err != nil {
+		return domain.MemoryDetail{}, wrapMemoryError(target.PID, err)
+	}
+
+	return parseSmapsRollup(data), nil
 }
 
 func (s *Service) readSystemProcesses(ctx context.Context, boot time.Time) ([]domain.Process, bool, error) {
@@ -283,6 +316,10 @@ func readSystemProcess(root string, pid int, boot time.Time, users *userCache) (
 
 	if data, _, err := readCapped(filepath.Join(dir, "cgroup"), domain.MaxCgroupBytes); err == nil {
 		process.Cgroup = parseCgroup(data)
+	}
+
+	if data, _, err := readCapped(filepath.Join(dir, "io"), maxIOBytes); err == nil {
+		process.ReadBytes, process.WriteBytes, process.HasIO = parseProcIO(data)
 	}
 
 	process.KernelThread = isKernelThread(process)
@@ -426,6 +463,83 @@ func parseMeminfo(data []byte) domain.MemoryStats {
 	return memory
 }
 
+// parseProcIO decodes the read and write byte counters of /proc/<pid>/io.
+func parseProcIO(data []byte) (uint64, uint64, bool) {
+	var readBytes, writeBytes uint64
+	foundRead, foundWrite := false, false
+
+	for _, line := range strings.Split(string(data), "\n") {
+		key, raw, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+
+		value, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
+		if err != nil {
+			continue
+		}
+
+		switch key {
+		case "read_bytes":
+			readBytes, foundRead = value, true
+		case "write_bytes":
+			writeBytes, foundWrite = value, true
+		}
+	}
+
+	return readBytes, writeBytes, foundRead && foundWrite
+}
+
+// parseSmapsRollup decodes the kB fields of /proc/<pid>/smaps_rollup.
+func parseSmapsRollup(data []byte) domain.MemoryDetail {
+	var detail domain.MemoryDetail
+
+	for _, line := range strings.Split(string(data), "\n") {
+		key, raw, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+
+		fields := strings.Fields(raw)
+		if len(fields) == 0 {
+			continue
+		}
+
+		kib, err := strconv.ParseUint(fields[0], 10, 64)
+		if err != nil {
+			continue
+		}
+		value := kib * 1024
+
+		switch key {
+		case "Rss":
+			detail.RSS = value
+		case "Pss":
+			detail.PSS = value
+		case "Pss_Anon":
+			detail.PSSAnon = value
+		case "Pss_File":
+			detail.PSSFile = value
+		case "Pss_Shmem":
+			detail.PSSShmem = value
+		case "Shared_Clean":
+			detail.SharedClean = value
+		case "Shared_Dirty":
+			detail.SharedDirty = value
+		case "Private_Clean":
+			detail.PrivateClean = value
+		case "Private_Dirty":
+			detail.PrivateDirty = value
+		case "Swap":
+			detail.Swap = value
+		case "SwapPss":
+			detail.SwapPSS = value
+		}
+	}
+
+	return detail
+}
+
 func parseLoadavg(data []byte) loadSample {
 	fields := strings.Fields(string(data))
 
@@ -530,6 +644,20 @@ func wrapProcFileError(path string, err error) error {
 		return fmt.Errorf("%w: %q", domain.ErrPermissionDenied, path)
 	default:
 		return fmt.Errorf("%w: %q: %w", domain.ErrUnavailable, path, err)
+	}
+}
+
+// wrapMemoryError maps a failed smaps_rollup read. A missing file usually means
+// the kernel does not expose smaps_rollup, not that the process vanished; the
+// caller reloads on the next snapshot either way.
+func wrapMemoryError(pid int, err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%w: pid %d sin smaps_rollup", domain.ErrUnavailable, pid)
+	case errors.Is(err, fs.ErrPermission):
+		return fmt.Errorf("%w: pid %d", domain.ErrPermissionDenied, pid)
+	default:
+		return fmt.Errorf("%w: pid %d: %w", domain.ErrUnavailable, pid, err)
 	}
 }
 
