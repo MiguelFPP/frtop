@@ -13,8 +13,35 @@ const (
 	GroupExe    GroupKind = "exe"
 	GroupScript GroupKind = "script"
 	GroupName   GroupKind = "name"
+	GroupCgroup GroupKind = "cgroup"
 	GroupKernel GroupKind = "kernel"
 )
+
+// GroupStrategy selects the signal used to group processes.
+type GroupStrategy string
+
+const (
+	GroupByExe    GroupStrategy = "exe"
+	GroupByName   GroupStrategy = "name"
+	GroupByCgroup GroupStrategy = "cgroup"
+
+	// DefaultGroupStrategy keeps the executable as the primary key.
+	DefaultGroupStrategy = GroupByExe
+)
+
+// GroupStrategyOf validates a strategy name.
+func GroupStrategyOf(name string) (GroupStrategy, bool) {
+	switch GroupStrategy(strings.ToLower(strings.TrimSpace(name))) {
+	case GroupByExe:
+		return GroupByExe, true
+	case GroupByName:
+		return GroupByName, true
+	case GroupByCgroup:
+		return GroupByCgroup, true
+	default:
+		return "", false
+	}
+}
 
 // ProcessGroup is a program and the processes that belong to it.
 type ProcessGroup struct {
@@ -37,18 +64,26 @@ type GroupNode struct {
 	Children []GroupNode `json:"children,omitempty"`
 }
 
-// BuildProcessGroups groups processes by program. The bool reports truncation
-// when there are more groups than MaxGroups.
+// BuildProcessGroups groups processes by executable, the default strategy.
 func BuildProcessGroups(processes []Process) ([]ProcessGroup, bool) {
+	return BuildProcessGroupsBy(processes, DefaultGroupStrategy)
+}
+
+// BuildProcessGroupsBy groups processes with the given strategy. The bool
+// reports truncation when there are more groups than MaxGroups.
+func BuildProcessGroupsBy(processes []Process, strategy GroupStrategy) ([]ProcessGroup, bool) {
 	if len(processes) == 0 {
 		return nil, false
+	}
+	if _, ok := GroupStrategyOf(string(strategy)); !ok {
+		strategy = DefaultGroupStrategy
 	}
 
 	byKey := make(map[string]*ProcessGroup, len(processes)/2+1)
 	keys := make([]string, 0, len(processes)/2+1)
 
 	for _, process := range processes {
-		key, label, kind := groupKey(process)
+		key, label, kind := groupKey(process, strategy)
 		group, ok := byKey[key]
 		if !ok {
 			group = &ProcessGroup{ID: key, Label: label, Kind: kind}
@@ -81,7 +116,7 @@ func BuildProcessGroups(processes []Process) ([]ProcessGroup, bool) {
 	return groups, true
 }
 
-func groupKey(process Process) (string, string, GroupKind) {
+func groupKey(process Process, strategy GroupStrategy) (string, string, GroupKind) {
 	if process.KernelThread {
 		label := strings.TrimSpace(process.Name)
 		if label == "" {
@@ -91,6 +126,24 @@ func groupKey(process Process) (string, string, GroupKind) {
 		return "kernel:" + label, label, GroupKernel
 	}
 
+	switch strategy {
+	case GroupByName:
+		label := strings.TrimSpace(process.Name)
+		if label == "" {
+			label = "?"
+		}
+
+		return "comm:" + label, label, GroupName
+	case GroupByCgroup:
+		if cgroup := cleanCgroup(process.Cgroup); cgroup != "" {
+			return "cgroup:" + cgroup, cgroupLabel(cgroup), GroupCgroup
+		}
+	}
+
+	return exeGroupKey(process)
+}
+
+func exeGroupKey(process Process) (string, string, GroupKind) {
 	if exe := cleanPath(process.Exe); exe != "" {
 		if script, ok := interpreterScript(exe, processArgs(process)); ok {
 			return "script:" + exe + ":" + script, baseName(script), GroupScript
@@ -299,6 +352,28 @@ func cleanPath(value string) string {
 	}
 
 	return value
+}
+
+// cleanCgroup drops the root and the trailing slash so the same cgroup always
+// yields the same key.
+func cleanCgroup(value string) string {
+	value = strings.TrimSpace(value)
+	value = strings.TrimRight(value, "/")
+
+	if value == "" || value == "/" {
+		return ""
+	}
+
+	return value
+}
+
+func cgroupLabel(value string) string {
+	label := path.Base(value)
+	if label == "." || label == "/" || label == "" {
+		return "?"
+	}
+
+	return label
 }
 
 func baseName(value string) string {
