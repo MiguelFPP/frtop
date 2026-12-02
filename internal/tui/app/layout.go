@@ -8,6 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/MiguelFPP/frtop/internal/domain"
 	"github.com/MiguelFPP/frtop/internal/tui/keymap"
 	"github.com/MiguelFPP/frtop/internal/tui/styles"
 	"github.com/MiguelFPP/frtop/internal/tui/textsafe"
@@ -19,7 +20,7 @@ const (
 
 	// titleLabel is the centred title of the top bar and moduleLabel the name the
 	// status bar shows on the left.
-	titleLabel  = "frtop — monitor de puertos"
+	titleLabel  = "frtop — monitor del sistema"
 	moduleLabel = "frtop"
 
 	// tabControls are the right-aligned shortcuts of the tab row; the inspector
@@ -41,6 +42,8 @@ const (
 func (m *Model) resize() {
 	width, height := m.canvas()
 	body := bodyHeight(height)
+	m.cpu.SetBounds(0, headerRows, width, body)
+	m.mem.SetBounds(0, headerRows, width, body)
 
 	tableW := width
 	split := m.canSplit()
@@ -53,17 +56,20 @@ func (m *Model) resize() {
 		contentW = max(tableW-2, 0)
 	}
 	m.table.SetBounds(0, headerRows, contentW, body)
+	m.processes.SetBounds(0, headerRows, contentW, body)
 	m.tableRect = image.Rect(0, headerRows, contentW, headerRows+body)
 
 	if split {
 		inspectorW := max(width-tableW-1, 0)
 		m.detail.SetBounds(tableW+1, headerRows, inspectorW, body)
+		m.processDetail.SetBounds(tableW+1, headerRows, inspectorW, body)
 		m.inspectorRect = image.Rect(tableW+1, headerRows, tableW+1+inspectorW, headerRows+body)
 	} else {
 		// A hidden or cramped pane keeps the geometry of its visible form, so its
 		// viewport does not collapse while it is out of sight.
 		hiddenW := splitWidth(width, m.splitWidth)
 		m.detail.SetBounds(hiddenW, headerRows, max(width-hiddenW, 0), body)
+		m.processDetail.SetBounds(hiddenW, headerRows, max(width-hiddenW, 0), body)
 		m.inspectorRect = image.Rectangle{}
 	}
 
@@ -84,6 +90,10 @@ func (m Model) splitterBounds(tableW, body int) image.Rectangle {
 
 // collapseBounds is the right-aligned inspector button of the tab row, or empty when it does not fit.
 func (m Model) collapseBounds(width int) image.Rectangle {
+	if m.tab.IsFullWidth() {
+		return image.Rectangle{}
+	}
+
 	size := lipgloss.Width(m.collapseLabel())
 	start := width - size
 	if start >= m.tabLabelsWidth()+lipgloss.Width(tabControls) {
@@ -193,20 +203,34 @@ func (m Model) titleLine(width int) string {
 	return styles.TitleBar.Render(padLine(row, width))
 }
 
-// body renders the table, the one-cell divider and the detail pane, always
-// exactly bodyHeight rows high and without frames.
+// body renders the active view, always exactly bodyHeight rows high and without
+// frames. The CPU and memory modules use the whole width; the tables share it
+// with their detail pane.
 func (m Model) body(width, height int) []string {
+	switch {
+	case m.tab.IsCPU():
+		return fitBox(m.cpu.View(), width, bodyHeight(height))
+	case m.tab.IsMemory():
+		return fitBox(m.mem.View(), width, bodyHeight(height))
+	case m.tab.IsProcesses():
+		return m.composeBody(m.processes.View(), m.processDetail.View(), width, height)
+	default:
+		return m.composeBody(m.table.View(), m.detail.View(), width, height)
+	}
+}
+
+func (m Model) composeBody(table, detail string, width, height int) []string {
 	rows := bodyHeight(height)
 	if !m.canSplit() {
-		return fitBox(m.table.View(), width, rows)
+		return fitBox(table, width, rows)
 	}
 
 	tableW := m.tableWidthNow(width)
 	contentW := max(tableW-2, 0)
 	inspectorW := max(width-tableW-1, 0)
 
-	tableLines := fitBox(m.table.View(), contentW, rows)
-	inspectorLines := fitBox(m.detail.View(), inspectorW, rows)
+	tableLines := fitBox(table, contentW, rows)
+	inspectorLines := fitBox(detail, inspectorW, rows)
 
 	divider := styles.Divider
 	if m.dragging {
@@ -225,6 +249,16 @@ func (m Model) body(width, height int) []string {
 // tabsLine renders the numbered labels plus the right-aligned controls.
 func (m Model) tabsLine(width int) string {
 	row := m.tabLabelsLine()
+
+	if m.tab.IsFullWidth() {
+		start := width - lipgloss.Width(tabControls)
+		if start >= m.tabLabelsWidth() {
+			row = padLine(row, start) + styles.TabControl.Render(tabControls)
+		}
+
+		return styles.TabBar.Render(padLine(row, width))
+	}
+
 	if rect := m.collapseBounds(width); rect.Dx() > 0 {
 		prefix := styles.TabControl.Render(tabControls)
 		start := max(rect.Min.X-lipgloss.Width(tabControls), 0)
@@ -292,6 +326,59 @@ func (m Model) statusLeft(room int) string {
 // statusParts is the compact summary of the last good snapshot: the port total
 // keeps its colon, the rest are counted nouns.
 func (m Model) statusParts() []string {
+	switch {
+	case m.tab.IsCPU():
+		summary := m.processes.Summary()
+		snapshot := m.processes.Snapshot()
+		if snapshot.TakenAt.IsZero() {
+			return []string{"cpu —", "load —", "núcleos —"}
+		}
+		cpu := "cpu —"
+		if summary.HasCPU {
+			cpu = fmt.Sprintf("cpu %.0f%%", summary.CPUPercent)
+		}
+		tasks := snapshot.CPU.Tasks
+		if tasks == 0 {
+			tasks = summary.Processes
+		}
+
+		return []string{
+			cpu,
+			fmt.Sprintf("load %.2f", snapshot.CPU.Load1),
+			fmt.Sprintf("%d núcleos", snapshot.CPU.NumCPU()),
+			fmt.Sprintf("%d tareas", tasks),
+		}
+	case m.tab.IsMemory():
+		memory := m.processes.Summary().Memory
+		if memory.Total == 0 {
+			return []string{"ram —", "cache —"}
+		}
+		parts := []string{
+			fmt.Sprintf("ram %.0f%%", memory.UsedPercent()),
+			humanBytes(memory.Used()) + "/" + humanBytes(memory.Total),
+			"cache " + humanBytes(memory.Cache()),
+		}
+		if memory.SwapTotal > 0 {
+			parts = append(parts, "swap "+humanBytes(memory.SwapUsed()))
+		}
+
+		return parts
+	case m.tab.IsProcesses():
+		summary := m.processes.Summary()
+		cpu := "cpu —"
+		if summary.HasCPU {
+			cpu = fmt.Sprintf("cpu %.0f%%", summary.CPUPercent)
+		}
+
+		return []string{
+			fmt.Sprintf("procesos: %d", summary.Processes),
+			fmt.Sprintf("%d grupos", summary.Groups),
+			cpu,
+			fmt.Sprintf("ram %.0f%%", summary.Memory.UsedPercent()),
+			fmt.Sprintf("%d hilos", summary.Threads),
+		}
+	}
+
 	counts := m.table.Counts()
 
 	return []string{
@@ -318,8 +405,16 @@ func (m Model) statusModule(parts []string) string {
 // statusHints lists the primary shortcut of the focus, the help and the quit
 // actions on the right of the status bar.
 func (m Model) statusHints() string {
+	first := m.hint(keymap.ActionFocusNext, "foco")
+	switch {
+	case m.tab.IsProcesses():
+		first = m.hint(keymap.ActionProcessesToggle, "expandir")
+	case m.tab.IsFullWidth():
+		first = m.hint(keymap.ActionTabProcesses, "procesos")
+	}
+
 	parts := []string{
-		m.hint(keymap.ActionFocusNext, "foco"),
+		first,
 		m.hint(keymap.ActionHelp, "ayuda"),
 		m.hint(keymap.ActionQuit, "salir"),
 	}
@@ -418,6 +513,7 @@ func (m Model) configLines(width int) []string {
 	lines = append(lines, styles.ModalTitle.Render("configuración"))
 	lines = append(lines, "archivo: "+m.configFileLabel())
 	lines = append(lines, "tema: "+styles.CurrentTheme().Name)
+	lines = append(lines, "agrupación: "+m.groupByLabel())
 	lines = append(lines, fmt.Sprintf("overrides: %d", len(actions)))
 	lines = append(lines, "ancho de la tabla: "+m.splitLabel())
 
@@ -454,6 +550,16 @@ func (m Model) splitLabel() string {
 	}
 
 	return width
+}
+
+// groupByLabel names the effective grouping strategy.
+func (m Model) groupByLabel() string {
+	name := strings.TrimSpace(m.cfg.GroupBy)
+	if name == "" {
+		name = string(domain.DefaultGroupStrategy)
+	}
+
+	return textsafe.Sanitize(name)
 }
 
 // configFileLabel names the loaded file, or reports the built-in defaults.

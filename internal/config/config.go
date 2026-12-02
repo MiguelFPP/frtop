@@ -11,21 +11,23 @@ import (
 
 // Config is the validated runtime configuration of the TUI. ConfigPath and Keys
 // come from the optional JSON file and Theme may stay empty for main to apply
-// its default. SplitWidth and SplitCollapsed hold the persisted table layout,
-// while SavePath carries the resolved path where it can be written even before
-// the file exists. ShowVersion, ListThemes and ListKeys ask main to print a
-// catalog and exit; InitConfig writes a template and PrintConfig dumps the
-// resolved values, so neither the file nor the other flags are validated for
-// them.
+// its default. GroupBy is the validated grouping strategy (exe, name or cgroup).
+// SplitWidth and SplitCollapsed hold the persisted table layout, while SavePath
+// carries the resolved path where it can be written even before the file
+// exists. ShowVersion, ListThemes and ListKeys ask main to print a catalog and
+// exit; InitConfig writes a template and PrintConfig dumps the resolved values,
+// so neither the file nor the other flags are validated for them.
 type Config struct {
 	ShowVersion    bool
 	ListThemes     bool
 	ListKeys       bool
+	DumpSystem     bool
 	InitConfig     bool
 	Force          bool
 	PrintConfig    bool
 	ConfigPath     string
 	Theme          string
+	GroupBy        string
 	Keys           map[string][]string
 	SplitWidth     int
 	SplitCollapsed bool
@@ -36,11 +38,13 @@ type Config struct {
 const Usage = `usage: frtop [flags]
 
 flags:
-  --version          print the version and exit
+  --version          imprime la versión y sale
   --list-themes      lista los temas disponibles y sale
   --list-keys        lista las acciones y sus teclas por defecto y sale
+  --dump-system      imprime un snapshot del sistema en JSON y sale
   --config FILE      archivo de configuración JSON, default: $XDG_CONFIG_HOME/frtop/config.json
   --theme NAME       tema de color, default: tokyonight-night
+  --group-by NAME    agrupación de procesos: exe, name o cgroup, default: exe
   --init-config      escribe un archivo de configuración base y sale
   --force            sobrescribe el archivo existente con --init-config
   --print-config     imprime la configuración resuelta y sale`
@@ -48,10 +52,14 @@ flags:
 // ErrHelp reports that -h or --help was requested.
 var ErrHelp = flag.ErrHelp
 
+// defaultGroupBy keeps the executable as the grouping key, like the domain.
+const defaultGroupBy = "exe"
+
 // Errors returned by Parse and by the writers of the package.
 var (
 	ErrConfigFile   = errors.New("no se pudo leer el archivo de configuración")
 	ErrConfigFormat = errors.New("el archivo de configuración no es válido")
+	ErrGroupBy      = errors.New("agrupación de procesos no válida")
 )
 
 // Parse validates args, the argument list without the program name, together
@@ -69,11 +77,13 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 	showVersion := flags.Bool("version", false, "muestra la versión y sale")
 	listThemes := flags.Bool("list-themes", false, "lista los temas disponibles y sale")
 	listKeys := flags.Bool("list-keys", false, "lista las acciones y sus teclas y sale")
+	dumpSystem := flags.Bool("dump-system", false, "imprime un snapshot del sistema en JSON y sale")
 	initConfig := flags.Bool("init-config", false, "escribe un archivo de configuración base y sale")
 	force := flags.Bool("force", false, "sobrescribe el archivo existente con --init-config")
 	printConfig := flags.Bool("print-config", false, "imprime la configuración resuelta y sale")
 	configPath := flags.String("config", strings.TrimSpace(getenv("FRTOP_CONFIG")), "archivo de configuración JSON")
 	theme := flags.String("theme", strings.TrimSpace(getenv("FRTOP_THEME")), "tema de color")
+	groupBy := flags.String("group-by", strings.TrimSpace(getenv("FRTOP_GROUP_BY")), "agrupación de procesos")
 
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
@@ -84,6 +94,16 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 	// The catalogs are static, so neither the file nor the other flags matter.
 	if *listThemes || *listKeys {
 		return Config{ListThemes: *listThemes, ListKeys: *listKeys}, nil
+	}
+	// The system dump is a diagnostic: it ignores the config file and the theme,
+	// but the grouping strategy still changes what the dump shows.
+	if *dumpSystem {
+		strategy, err := resolveGroupBy(*groupBy, "")
+		if err != nil {
+			return Config{}, err
+		}
+
+		return Config{DumpSystem: true, GroupBy: strategy}, nil
 	}
 	if flags.NArg() > 0 {
 		return Config{}, fmt.Errorf("argumento no esperado %q", flags.Arg(0))
@@ -101,7 +121,7 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 
 	// --print-config and the TUI share the very same loading rules, so the dump
 	// never shows a configuration the UI would not use.
-	cfg, err := loadConfig(*configPath, *theme)
+	cfg, err := loadConfig(*configPath, *theme, *groupBy)
 	if err != nil {
 		return Config{}, err
 	}
@@ -110,11 +130,10 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 	return cfg, nil
 }
 
-// loadConfig resolves the path, reads the JSON file and applies the theme
-// precedence: flag, then env (already folded into the flag default), then the
-// file. ConfigPath is only set when a file was actually loaded, while SavePath
-// always carries the resolved path so the UI can persist the layout.
-func loadConfig(configPath, theme string) (Config, error) {
+// loadConfig resolves the path, reads the JSON file and applies the theme and
+// grouping precedence: flag, then env (already folded into the flag default),
+// then the file, then the default.
+func loadConfig(configPath, theme, groupBy string) (Config, error) {
 	path, explicit := resolveConfigPath(configPath)
 	fileCfg, loaded, err := loadFile(path, explicit)
 	if err != nil {
@@ -129,8 +148,14 @@ func loadConfig(configPath, theme string) (Config, error) {
 		effectiveTheme = strings.TrimSpace(fileCfg.Theme)
 	}
 
+	effectiveGroup, err := resolveGroupBy(groupBy, fileCfg.GroupBy)
+	if err != nil {
+		return Config{}, err
+	}
+
 	cfg := Config{
 		Theme:          effectiveTheme,
+		GroupBy:        effectiveGroup,
 		Keys:           fileCfg.keyOverrides(),
 		SplitWidth:     fileCfg.SplitWidth,
 		SplitCollapsed: fileCfg.SplitCollapsed,
@@ -143,6 +168,25 @@ func loadConfig(configPath, theme string) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// resolveGroupBy applies the flag/env > file > default precedence and rejects
+// an unknown value instead of silently falling back.
+func resolveGroupBy(fromFlag, fromFile string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(fromFlag))
+	if value == "" {
+		value = strings.ToLower(strings.TrimSpace(fromFile))
+	}
+	if value == "" {
+		return defaultGroupBy, nil
+	}
+
+	switch value {
+	case "exe", "name", "cgroup":
+		return value, nil
+	default:
+		return "", fmt.Errorf("%w: %q; usa exe, name o cgroup", ErrGroupBy, value)
+	}
 }
 
 // resolveInitPath returns the destination of --init-config. Unlike loadConfig it

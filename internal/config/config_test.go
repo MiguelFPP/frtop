@@ -300,6 +300,7 @@ func TestUsageListsFlags(t *testing.T) {
 		"--list-keys",
 		"--config",
 		"--theme",
+		"--group-by",
 		"--init-config",
 		"--force",
 		"--print-config",
@@ -472,6 +473,74 @@ func TestParseConfigThemePrecedence(t *testing.T) {
 		}
 		if cfg.Theme != "from-flag" {
 			t.Errorf("Theme = %q, want %q", cfg.Theme, "from-flag")
+		}
+	})
+}
+
+func TestParseGroupByPrecedence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeConfigFile(t, path, `{"group_by":"name"}`)
+
+	getenv := func(key string) string {
+		if key == "FRTOP_GROUP_BY" {
+			return "cgroup"
+		}
+
+		return ""
+	}
+
+	t.Run("default", func(t *testing.T) {
+		cfg, err := Parse(nil, noEnv)
+		if err != nil {
+			t.Fatalf("Parse() error = %v, want nil", err)
+		}
+		if cfg.GroupBy != "exe" {
+			t.Errorf("GroupBy = %q, want exe", cfg.GroupBy)
+		}
+	})
+
+	t.Run("file", func(t *testing.T) {
+		cfg, err := Parse([]string{"--config", path}, noEnv)
+		if err != nil {
+			t.Fatalf("Parse() error = %v, want nil", err)
+		}
+		if cfg.GroupBy != "name" {
+			t.Errorf("GroupBy = %q, want name", cfg.GroupBy)
+		}
+	})
+
+	t.Run("env over file", func(t *testing.T) {
+		cfg, err := Parse([]string{"--config", path}, getenv)
+		if err != nil {
+			t.Fatalf("Parse() error = %v, want nil", err)
+		}
+		if cfg.GroupBy != "cgroup" {
+			t.Errorf("GroupBy = %q, want cgroup", cfg.GroupBy)
+		}
+	})
+
+	t.Run("flag over env", func(t *testing.T) {
+		cfg, err := Parse([]string{"--config", path, "--group-by", "exe"}, getenv)
+		if err != nil {
+			t.Fatalf("Parse() error = %v, want nil", err)
+		}
+		if cfg.GroupBy != "exe" {
+			t.Errorf("GroupBy = %q, want exe", cfg.GroupBy)
+		}
+	})
+
+	t.Run("invalid file value", func(t *testing.T) {
+		bad := filepath.Join(t.TempDir(), "bad.json")
+		writeConfigFile(t, bad, `{"group_by":"cmdline"}`)
+
+		if _, err := Parse([]string{"--config", bad}, noEnv); !errors.Is(err, ErrGroupBy) {
+			t.Errorf("Parse() error = %v, want %v", err, ErrGroupBy)
+		}
+	})
+
+	t.Run("invalid flag value", func(t *testing.T) {
+		if _, err := Parse([]string{"--group-by", "cmdline"}, noEnv); !errors.Is(err, ErrGroupBy) {
+			t.Errorf("Parse() error = %v, want %v", err, ErrGroupBy)
 		}
 	})
 }
@@ -959,7 +1028,7 @@ func TestSaveSplitCreatesFile(t *testing.T) {
 func TestSaveSplitPreservesThemeAndKeys(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	writeConfigFile(t, path, `{"theme":"dracula","split_width":10,"keys":{"quit":["q","c"]}}`)
+	writeConfigFile(t, path, `{"theme":"dracula","group_by":"name","split_width":10,"keys":{"quit":["q","c"]}}`)
 
 	if err := SaveSplit(path, 30, false); err != nil {
 		t.Fatalf("SaveSplit() error = %v, want nil", err)
@@ -972,6 +1041,9 @@ func TestSaveSplitPreservesThemeAndKeys(t *testing.T) {
 	}
 	if cfg.Theme != "dracula" {
 		t.Errorf("Theme = %q, want %q", cfg.Theme, "dracula")
+	}
+	if cfg.GroupBy != "name" {
+		t.Errorf("GroupBy = %q, want name", cfg.GroupBy)
 	}
 	if cfg.SplitWidth != 30 {
 		t.Errorf("SplitWidth = %d, want 30", cfg.SplitWidth)
@@ -1028,4 +1100,28 @@ func TestSaveSplitRejectsInvalidArgs(t *testing.T) {
 			t.Fatalf("SaveSplit() error = %v, want %v", err, ErrConfigFile)
 		}
 	})
+}
+
+func TestParseDumpSystem(t *testing.T) {
+	cfg, err := Parse([]string{"--dump-system"}, func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if !cfg.DumpSystem {
+		t.Error("DumpSystem = false, want true")
+	}
+	if cfg.ConfigPath != "" || cfg.SavePath != "" || cfg.Theme != "" {
+		t.Errorf("Config = %+v, want the dump to ignore the file and theme", cfg)
+	}
+	if cfg.GroupBy != "exe" {
+		t.Errorf("GroupBy = %q, want exe", cfg.GroupBy)
+	}
+
+	cfg, err = Parse([]string{"--dump-system", "--group-by", "name"}, func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if cfg.GroupBy != "name" {
+		t.Errorf("GroupBy = %q, want name", cfg.GroupBy)
+	}
 }

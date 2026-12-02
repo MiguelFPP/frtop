@@ -9,4 +9,9 @@ const (
 	MaxProcessNameBytes   = 256
 	MaxUserLookups        = 512
 	MaxSocketsPerSnapshot = MaxSockets
+
+	MaxThreadsPerProcess = 2048
+	MaxCgroupBytes       = 4096
+	MaxExePathBytes      = 4096
+	MaxGroups            = 4096
 )

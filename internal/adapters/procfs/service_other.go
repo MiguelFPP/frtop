@@ -22,6 +22,16 @@ func New(root string) (*Service, error) {
 	return &Service{}, nil
 }
 
+// NewWithOptions is the platform-neutral constructor; the options are validated
+// but there is no proc mount to read.
+func NewWithOptions(root string, opts Options) (*Service, error) {
+	if _, err := resolveOptions(opts); err != nil {
+		return nil, err
+	}
+
+	return &Service{}, nil
+}
+
 // Snapshot reports that the platform has no proc mount.
 func (s *Service) Snapshot(ctx context.Context) (domain.Snapshot, error) {
 	return domain.Snapshot{}, unsupported()

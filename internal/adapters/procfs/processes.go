@@ -148,6 +148,7 @@ type processStats struct {
 	uid     uint32
 	hasUID  bool
 	rss     uint64
+	swap    uint64
 	threads int
 }
 
@@ -183,6 +184,10 @@ func parseStatus(data []byte) processStats {
 			if kib, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
 				stats.rss = kib * 1024 // the kernel reports kB, the domain wants bytes
 			}
+		case "VmSwap":
+			if kib, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
+				stats.swap = kib * 1024
+			}
 		case "Threads":
 			if threads, err := strconv.Atoi(fields[0]); err == nil {
 				stats.threads = threads
@@ -193,8 +198,8 @@ func parseStatus(data []byte) processStats {
 	return stats
 }
 
-// parseCmdline turns the NUL separated argument vector into one line.
-func parseCmdline(data []byte) string {
+// parseArgv decodes the NUL separated argument vector.
+func parseArgv(data []byte) []string {
 	args := make([]string, 0, 8)
 
 	for _, arg := range bytes.Split(data, []byte{0}) {
@@ -205,7 +210,12 @@ func parseCmdline(data []byte) string {
 		args = append(args, string(arg))
 	}
 
-	return strings.TrimSpace(strings.Join(args, " "))
+	return args
+}
+
+// parseCmdline turns the argument vector into one line.
+func parseCmdline(data []byte) string {
+	return strings.TrimSpace(strings.Join(parseArgv(data), " "))
 }
 
 // parseStartTime returns field 22 of /proc/<pid>/stat, counted in clock ticks after boot.
@@ -302,13 +312,15 @@ func readProcess(root string, pid int, boot time.Time, users *userCache) domain.
 	process.Name = clip(stats.name, domain.MaxProcessNameBytes)
 	process.PPID = stats.ppid
 	process.RSS = stats.rss
+	process.Swap = stats.swap
 	process.Threads = stats.threads
 	if stats.hasUID {
 		process.User = users.name(stats.uid)
 	}
 
 	if data, _, err := readCapped(filepath.Join(dir, "cmdline"), domain.MaxCmdlineBytes); err == nil {
-		process.Cmdline = parseCmdline(data)
+		process.Args = parseArgv(data)
+		process.Cmdline = strings.TrimSpace(strings.Join(process.Args, " "))
 	}
 
 	if data, _, err := readCapped(filepath.Join(dir, "stat"), maxStatBytes); err == nil {

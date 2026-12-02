@@ -1,17 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/MiguelFPP/frtop/internal/adapters/procfs"
 	"github.com/MiguelFPP/frtop/internal/config"
+	"github.com/MiguelFPP/frtop/internal/domain"
 	"github.com/MiguelFPP/frtop/internal/ports"
 	"github.com/MiguelFPP/frtop/internal/tui/app"
 	"github.com/MiguelFPP/frtop/internal/tui/keymap"
@@ -22,7 +25,7 @@ import (
 // version and commit are overridden at build time with
 // -ldflags "-X main.version=... -X main.commit=...".
 var (
-	version = "0.1.0"
+	version = "0.2.0"
 	commit  = "dev"
 )
 
@@ -84,6 +87,23 @@ func run() error {
 		return nil
 	}
 
+	if cfg.DumpSystem {
+		service, err := procfs.NewWithOptions("", procfs.Options{GroupBy: groupStrategy(cfg.GroupBy)})
+		if err != nil {
+			return err
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		snapshot, err := service.SystemSnapshot(ctx)
+		if err != nil {
+			return fmt.Errorf("leer el sistema: %w", err)
+		}
+
+		return printSystem(os.Stdout, snapshot)
+	}
+
 	keys, err := keymap.Default().Apply(cfg.Keys)
 	if err != nil {
 		return fmt.Errorf("aplicar atajos: %w", err)
@@ -101,13 +121,15 @@ func run() error {
 	}
 	styles.Apply(theme)
 
-	// A missing /proc is not fatal: the table shows an actionable state instead.
+	// A missing /proc is not fatal: the tables show an actionable state instead.
 	var monitor ports.MonitorService
-	if service, err := procfs.New(""); err == nil {
+	var system ports.SystemService
+	if service, err := procfs.NewWithOptions("", procfs.Options{GroupBy: groupStrategy(cfg.GroupBy)}); err == nil {
 		monitor = service
+		system = service
 	}
 
-	deps := app.Deps{Config: cfg, Monitor: monitor, Keys: keys, Version: version}
+	deps := app.Deps{Config: cfg, Monitor: monitor, System: system, Keys: keys, Version: version}
 	if cfg.SavePath != "" {
 		deps.SaveSplit = func(width int, collapsed bool) error {
 			return config.SaveSplit(cfg.SavePath, width, collapsed)
@@ -195,12 +217,14 @@ func printConfig(w io.Writer, cfg config.Config) error {
 	out := struct {
 		ConfigPath     string              `json:"config_path"`
 		Theme          string              `json:"theme"`
+		GroupBy        string              `json:"group_by"`
 		SplitWidth     int                 `json:"split_width"`
 		SplitCollapsed bool                `json:"split_collapsed"`
 		Keys           map[string][]string `json:"keys"`
 	}{
 		ConfigPath:     cfg.ConfigPath,
 		Theme:          name,
+		GroupBy:        string(groupStrategy(cfg.GroupBy)),
 		SplitWidth:     max(cfg.SplitWidth, 0),
 		SplitCollapsed: cfg.SplitCollapsed,
 		Keys:           keys,
@@ -210,6 +234,32 @@ func printConfig(w io.Writer, cfg config.Config) error {
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(out); err != nil {
 		return fmt.Errorf("imprimir la configuración: %w", err)
+	}
+
+	return nil
+}
+
+// groupStrategy maps the validated config value to the domain type, falling
+// back to the default if an empty Config reaches the wiring.
+func groupStrategy(value string) domain.GroupStrategy {
+	strategy, ok := domain.GroupStrategyOf(value)
+	if !ok {
+		return domain.DefaultGroupStrategy
+	}
+
+	return strategy
+}
+
+// printSystem writes one system snapshot as indented JSON.
+func printSystem(w io.Writer, snapshot domain.SystemSnapshot) error {
+	if w == nil {
+		w = io.Discard
+	}
+
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(snapshot); err != nil {
+		return fmt.Errorf("imprimir el sistema: %w", err)
 	}
 
 	return nil

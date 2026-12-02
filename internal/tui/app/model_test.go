@@ -175,8 +175,8 @@ func TestNewDefaults(t *testing.T) {
 
 	m := New(testDeps())
 
-	if m.Tab() != ListenTab {
-		t.Errorf("Tab() = %v, want ListenTab", m.Tab())
+	if m.Tab() != ProcessesTab {
+		t.Errorf("Tab() = %v, want ProcessesTab", m.Tab())
 	}
 	if m.Focus() != FocusTable {
 		t.Errorf("Focus() = %v, want FocusTable", m.Focus())
@@ -212,19 +212,34 @@ func TestTabsSwitchScope(t *testing.T) {
 
 	m := New(testDeps())
 
-	m = update(t, m, typed('2'))
+	m = update(t, m, typed('5'))
 	if m.Tab() != ConnectedTab || m.table.Scope() != domain.ScopeConnected {
 		t.Errorf("tab=%v scope=%v, want connected", m.Tab(), m.table.Scope())
 	}
 
-	m = update(t, m, typed('3'))
+	m = update(t, m, typed('6'))
 	if m.Tab() != AllTab || m.table.Scope() != domain.ScopeAll {
 		t.Errorf("tab=%v scope=%v, want all", m.Tab(), m.table.Scope())
 	}
 
-	m = update(t, m, typed('1'))
+	m = update(t, m, typed('4'))
 	if m.Tab() != ListenTab || m.table.Scope() != domain.ScopeListen {
 		t.Errorf("tab=%v scope=%v, want listen", m.Tab(), m.table.Scope())
+	}
+
+	m = update(t, m, typed('2'))
+	if m.Tab() != CPUTab {
+		t.Errorf("tab=%v, want CPU", m.Tab())
+	}
+
+	m = update(t, m, typed('3'))
+	if m.Tab() != MemoryTab {
+		t.Errorf("tab=%v, want memory", m.Tab())
+	}
+
+	m = update(t, m, typed('1'))
+	if m.Tab() != ProcessesTab {
+		t.Errorf("tab=%v, want processes", m.Tab())
 	}
 }
 
@@ -234,14 +249,15 @@ func TestTabClick(t *testing.T) {
 	m := New(testDeps())
 	m = update(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	// The tab row sits at y=1: " 1 Listen " │ " 2 Conectadas " │ " 3 Todas ".
-	m = update(t, m, click(15, 1))
+	// The tab row sits at y=1: " 1 Procesos " │ " 2 CPU " │ " 3 RAM " │
+	// " 4 Listen " │ " 5 Conn " │ " 6 Todas ".
+	m = update(t, m, click(44, 1))
 	if m.Tab() != ConnectedTab {
-		t.Errorf("Tab() = %v after clicking the second label", m.Tab())
+		t.Errorf("Tab() = %v after clicking the connected label", m.Tab())
 	}
 
 	m = update(t, m, click(3, 1))
-	if m.Tab() != ListenTab {
+	if m.Tab() != ProcessesTab {
 		t.Errorf("Tab() = %v after clicking the first label", m.Tab())
 	}
 }
@@ -460,6 +476,7 @@ func TestFilterCapturesInput(t *testing.T) {
 	t.Parallel()
 
 	m := New(testDeps())
+	m = update(t, m, typed('4'))
 	m = update(t, m, typed('/'))
 	if !m.table.CapturesInput() {
 		t.Fatal("/ must open the filter input")
@@ -482,11 +499,37 @@ func TestFilterCapturesInput(t *testing.T) {
 	}
 }
 
+func TestProcessFilterCapturesInput(t *testing.T) {
+	t.Parallel()
+
+	m := New(testDeps())
+	m = update(t, m, typed('/'))
+	if !m.processes.CapturesInput() {
+		t.Fatal("/ must open the process filter input")
+	}
+
+	next, cmd := press(t, m, typed('q'))
+	if cmd != nil {
+		if _, quit := cmd().(tea.QuitMsg); quit {
+			t.Fatal("q must not quit while the process filter is being edited")
+		}
+	}
+	if !next.processes.CapturesInput() {
+		t.Error("the process filter must keep capturing input")
+	}
+
+	next = update(t, next, key(tea.KeyEscape))
+	if next.processes.CapturesInput() {
+		t.Error("esc must close the process filter")
+	}
+}
+
 func TestRenderShape(t *testing.T) {
 	t.Parallel()
 
 	m := New(testDeps())
 	m = update(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = update(t, m, typed('4'))
 
 	content := m.View().Content
 	lines := strings.Split(content, "\n")
@@ -544,6 +587,7 @@ func TestChromeRendering(t *testing.T) {
 	deps.Version = "9.9.9"
 	m := New(deps)
 	m = update(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = update(t, m, typed('4'))
 
 	content := m.View().Content
 	lines := strings.Split(content, "\n")
@@ -552,7 +596,7 @@ func TestChromeRendering(t *testing.T) {
 	}
 
 	title := lines[0]
-	if !strings.Contains(title, "frtop — monitor de puertos") {
+	if !strings.Contains(title, "frtop — monitor del sistema") {
 		t.Errorf("title bar = %q, want the centred name", title)
 	}
 	if !strings.Contains(title, "9.9.9") {
@@ -561,7 +605,7 @@ func TestChromeRendering(t *testing.T) {
 
 	tabs := lines[1]
 	for _, want := range []string{
-		"1 Listen", "2 Conectadas", "3 Todas", "│", "? ayuda", ", config", "[>]",
+		"1 Procesos", "2 CPU", "3 RAM", "4 Listen", "5 Conn", "6 Todas", "│", "? ayuda", ", config", "[>]",
 	} {
 		if !strings.Contains(tabs, want) {
 			t.Errorf("tab row = %q, want %q", tabs, want)
@@ -585,6 +629,7 @@ func TestLayoutFitAtHundredColumns(t *testing.T) {
 
 	m := loadedApp(t)
 	m = update(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = update(t, m, typed('4'))
 
 	content := m.View().Content
 	lines := strings.Split(content, "\n")
@@ -631,6 +676,7 @@ func TestStatusKeepsTheModuleAtEightyColumns(t *testing.T) {
 
 	m := loadedApp(t)
 	m = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = update(t, m, typed('4'))
 
 	lines := strings.Split(m.View().Content, "\n")
 	status := plainText(lines[len(lines)-1])
