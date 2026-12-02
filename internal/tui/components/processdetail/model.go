@@ -3,6 +3,7 @@ package processdetail
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -25,25 +26,28 @@ const (
 	footerRows = 1
 	minBody    = 1
 
-	threadTimeout = 3 * time.Second
+	detailTimeout = 3 * time.Second
 	maxCmdline    = 6
 )
 
-// Data is the selection, the CPU report and the snapshot time the root model
-// feeds the pane.
+// Data is the selection, the CPU and I/O reports and the snapshot time the root
+// model feeds the pane.
 type Data struct {
 	Group      domain.ProcessGroup
 	Process    domain.Process
 	IsProcess  bool
 	OK         bool
 	Report     domain.CPUReport
+	IO         domain.IOReport
 	SnapshotAt time.Time
 }
 
-type threadsMsg struct {
-	seq     int
-	threads []domain.ThreadInfo
-	err     error
+type detailMsg struct {
+	seq        int
+	threads    []domain.ThreadInfo
+	memory     domain.MemoryDetail
+	threadsErr error
+	memoryErr  error
 }
 
 // Model is the read-only detail of the selected group or process.
@@ -56,21 +60,26 @@ type Model struct {
 	isProcess bool
 	ok        bool
 	report    domain.CPUReport
+	io        domain.IOReport
 
 	viewport viewport.Model
 	lines    []string
 	cache    string
 
-	threads        []domain.ThreadInfo
-	threadsErr     error
-	threadReport   domain.ThreadReport
-	threadTotal    uint64
-	pendingTotal   uint64
-	pendingNCPU    int
-	threadStarted  bool
-	loadingThreads bool
-	threadSeq      int
-	loadAt         time.Time
+	threads       []domain.ThreadInfo
+	threadsErr    error
+	threadReport  domain.ThreadReport
+	threadTotal   uint64
+	pendingTotal  uint64
+	pendingNCPU   int
+	detailStarted bool
+	loadingDetail bool
+	detailSeq     int
+	loadAt        time.Time
+
+	memory    domain.MemoryDetail
+	memoryOK  bool
+	memoryErr error
 
 	width  int
 	height int
@@ -117,14 +126,23 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		m.viewport, cmd = m.viewport.Update(msg)
 
 		return m, cmd
-	case threadsMsg:
-		if msg.seq != m.threadSeq {
+	case detailMsg:
+		if msg.seq != m.detailSeq {
 			return m, nil
 		}
 
-		m.loadingThreads = false
-		if msg.err != nil {
-			m.threadsErr = msg.err
+		m.loadingDetail = false
+		if msg.memoryErr != nil {
+			m.memoryErr = msg.memoryErr
+			m.memoryOK = false
+		} else {
+			m.memory = msg.memory
+			m.memoryOK = true
+			m.memoryErr = nil
+		}
+
+		if msg.threadsErr != nil {
+			m.threadsErr = msg.threadsErr
 			m.rebuild()
 
 			return m, nil
@@ -155,6 +173,7 @@ func (m *Model) SetData(data Data) tea.Cmd {
 	m.isProcess = data.IsProcess
 	m.ok = data.OK
 	m.report = data.Report
+	m.io = data.IO
 	m.cache = key
 
 	offset := m.viewport.YOffset()
@@ -166,31 +185,35 @@ func (m *Model) SetData(data Data) tea.Cmd {
 		m.threadTotal = 0
 		m.pendingTotal = 0
 		m.pendingNCPU = 0
-		m.threadStarted = false
-		m.loadingThreads = false
+		m.detailStarted = false
+		m.loadingDetail = false
 		m.loadAt = time.Time{}
-		m.threadSeq++
+		m.detailSeq++
+		m.memory = domain.MemoryDetail{}
+		m.memoryOK = false
+		m.memoryErr = nil
 	}
 
 	m.rebuild()
 	m.viewport.SetYOffset(offset)
 
-	if !data.OK || !data.IsProcess || m.system == nil || m.loadingThreads {
+	if !data.OK || !data.IsProcess || m.system == nil || m.loadingDetail {
 		return nil
 	}
-	if m.threadStarted && (data.SnapshotAt.IsZero() || data.SnapshotAt.Equal(m.loadAt)) {
+	if m.detailStarted && (data.SnapshotAt.IsZero() || data.SnapshotAt.Equal(m.loadAt)) {
 		return nil
 	}
 
-	m.threadStarted = true
+	m.detailStarted = true
 	m.loadAt = data.SnapshotAt
 	m.pendingTotal = data.Report.CurTotalTicks
 	m.pendingNCPU = data.Report.NCpu
-	m.threadSeq++
-	m.loadingThreads = true
+	m.detailSeq++
+	m.loadingDetail = true
 	m.threadsErr = nil
+	m.memoryErr = nil
 
-	return loadThreads(m.system, m.threadSeq, data.Process.Ref())
+	return loadDetail(m.system, m.detailSeq, data.Process.Ref())
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) {
@@ -245,6 +268,7 @@ func (m Model) groupLines() []string {
 	lines = append(lines,
 		fmt.Sprintf("%d procesos · %d hilos · tipo %s", group.ProcessCount, group.ThreadCount, group.Kind),
 		fmt.Sprintf("cpu %s · rss %s · swap %s", cpu, humanBytesCompact(group.TotalRSS), humanBytesCompact(group.TotalSwap)),
+		m.groupIOLine(group),
 		"",
 		styles.MetaPlain.Render("árbol del grupo"),
 	)
@@ -301,6 +325,8 @@ func (m Model) processLines() []string {
 			process.PID, process.PPID, userLabel(process), process.State.Short()),
 		fmt.Sprintf("cpu %s · rss %s · swap %s · hilos %d",
 			cpu, humanBytes(process.RSS), humanBytes(process.Swap), process.Threads),
+		m.memoryLine(),
+		m.processIOLine(process),
 	}
 
 	if !process.StartedAt.IsZero() {
@@ -319,7 +345,7 @@ func (m Model) processLines() []string {
 	lines = append(lines, styles.MetaPlain.Render(m.threadsTitle()))
 
 	switch {
-	case m.loadingThreads && len(m.threads) == 0:
+	case m.loadingDetail && len(m.threads) == 0:
 		lines = append(lines, styles.MetaPlain.Render("cargando hilos…"))
 	case m.threadsErr != nil:
 		lines = append(lines, styles.FailPlain.Render("error: "+textsafe.Sanitize(m.threadsErr.Error())))
@@ -343,9 +369,62 @@ func (m Model) processLines() []string {
 	return lines
 }
 
+func (m Model) memoryLine() string {
+	switch {
+	case m.system == nil:
+		return "pss: —"
+	case errors.Is(m.memoryErr, domain.ErrPermissionDenied):
+		return "pss: — sin permisos para leer smaps_rollup"
+	case errors.Is(m.memoryErr, domain.ErrUnsupported):
+		return "pss: — sistema no soportado"
+	case m.memoryErr != nil:
+		return "pss: — " + textsafe.Sanitize(m.memoryErr.Error())
+	case !m.memoryOK:
+		return "pss: cargando…"
+	default:
+		detail := m.memory
+
+		return fmt.Sprintf("memoria: pss %s · privada %s · compartida %s · swap %s",
+			humanBytesCompact(detail.PSS), humanBytesCompact(detail.Private()),
+			humanBytesCompact(detail.Shared()), humanBytesCompact(detail.Swap))
+	}
+}
+
+func (m Model) processIOLine(process domain.Process) string {
+	if !process.HasIO {
+		return "io: — sin acceso a /proc/" + strconv.Itoa(process.PID) + "/io"
+	}
+
+	rate := "—"
+	if m.io.HasPrevious {
+		reading := m.io.ProcessRates[process.Ref()]
+		rate = "lec " + humanRate(reading.Read) + " · esc " + humanRate(reading.Write)
+	}
+
+	return "io " + rate + " · total " + humanBytesCompact(process.ReadBytes) + "/" + humanBytesCompact(process.WriteBytes)
+}
+
+func (m Model) groupIOLine(group domain.ProcessGroup) string {
+	readable := false
+	for _, process := range group.Members {
+		if process.HasIO {
+			readable = true
+
+			break
+		}
+	}
+	if !m.io.HasPrevious || !readable {
+		return "io: —"
+	}
+
+	rate := m.io.GroupRates[group.ID]
+
+	return "io lec " + humanRate(rate.Read) + " · esc " + humanRate(rate.Write)
+}
+
 func (m Model) threadsTitle() string {
 	title := fmt.Sprintf("hilos (%d)", len(m.threads))
-	if m.loadingThreads && len(m.threads) > 0 {
+	if m.loadingDetail && len(m.threads) > 0 {
 		title += " · actualizando…"
 	}
 
@@ -402,18 +481,19 @@ func selectionKey(data Data) string {
 	return "p:" + strconv.Itoa(data.Process.PID) + ":" + strconv.FormatUint(data.Process.StartTicks, 10)
 }
 
-func loadThreads(system ports.SystemService, seq int, ref domain.ProcessRef) tea.Cmd {
+func loadDetail(system ports.SystemService, seq int, ref domain.ProcessRef) tea.Cmd {
 	if system == nil {
 		return nil
 	}
 
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), threadTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), detailTimeout)
 		defer cancel()
 
-		threads, err := system.Threads(ctx, ref)
+		threads, threadsErr := system.Threads(ctx, ref)
+		memory, memoryErr := system.Memory(ctx, ref)
 
-		return threadsMsg{seq: seq, threads: threads, err: err}
+		return detailMsg{seq: seq, threads: threads, memory: memory, threadsErr: threadsErr, memoryErr: memoryErr}
 	}
 }
 
@@ -468,5 +548,24 @@ func humanBytesCompact(size uint64) string {
 		return fmt.Sprintf("%.0fK", float64(size)/float64(kib))
 	default:
 		return fmt.Sprintf("%dB", size)
+	}
+}
+
+func humanRate(bytes float64) string {
+	const (
+		kib = 1024.0
+		mib = 1024 * kib
+		gib = 1024 * mib
+	)
+
+	switch {
+	case bytes >= gib:
+		return fmt.Sprintf("%.1f GiB/s", bytes/gib)
+	case bytes >= mib:
+		return fmt.Sprintf("%.1f MiB/s", bytes/mib)
+	case bytes >= kib:
+		return fmt.Sprintf("%.0f KiB/s", bytes/kib)
+	default:
+		return fmt.Sprintf("%.0f B/s", bytes)
 	}
 }

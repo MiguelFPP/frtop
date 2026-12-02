@@ -25,6 +25,10 @@ func (f fakeSystem) Threads(context.Context, domain.ProcessRef) ([]domain.Thread
 	return nil, nil
 }
 
+func (f fakeSystem) Memory(context.Context, domain.ProcessRef) (domain.MemoryDetail, error) {
+	return domain.MemoryDetail{}, nil
+}
+
 type fakeMonitor struct {
 	kills []domain.ProcessRef
 }
@@ -41,9 +45,9 @@ func (f *fakeMonitor) Kill(_ context.Context, target domain.ProcessRef, _ domain
 
 func sampleSystem(taken time.Time, delta uint64) domain.SystemSnapshot {
 	processes := []domain.Process{
-		{PID: 100, PPID: 1, Name: "chrome", Exe: "/opt/chrome/chrome", StartTicks: 10, CPUTicks: 100 + delta, RSS: 100 << 20, Threads: 4},
-		{PID: 101, PPID: 100, Name: "renderer", Exe: "/opt/chrome/chrome", StartTicks: 20, CPUTicks: 50 + delta/2, RSS: 50 << 20, Threads: 2},
-		{PID: 200, PPID: 1, Name: "node", Exe: "/usr/bin/node", Args: []string{"node", "/opt/app/main.js"}, StartTicks: 30, CPUTicks: 10 + delta/10, RSS: 50 << 20, Threads: 1},
+		{PID: 100, PPID: 1, Name: "chrome", Exe: "/opt/chrome/chrome", StartTicks: 10, CPUTicks: 100 + delta, RSS: 100 << 20, ReadBytes: 1000 + delta*100, WriteBytes: 500 + delta*50, HasIO: true, Threads: 4},
+		{PID: 101, PPID: 100, Name: "renderer", Exe: "/opt/chrome/chrome", StartTicks: 20, CPUTicks: 50 + delta/2, RSS: 50 << 20, HasIO: false, Threads: 2},
+		{PID: 200, PPID: 1, Name: "node", Exe: "/usr/bin/node", Args: []string{"node", "/opt/app/main.js"}, StartTicks: 30, CPUTicks: 10 + delta/10, RSS: 50 << 20, ReadBytes: 500 + delta*10, HasIO: true, Threads: 1},
 		{PID: 300, PPID: 2, Name: "kworker/0:1", KernelThread: true, StartTicks: 40},
 	}
 	groups, _ := domain.BuildProcessGroups(processes)
@@ -170,6 +174,29 @@ func TestFilterAndSort(t *testing.T) {
 	m.cycleSort()
 	if m.order != sortRSS {
 		t.Errorf("order = %v, want rss", m.order)
+	}
+}
+
+func TestIOReportAndViewShape(t *testing.T) {
+	m, _ := newTable(t)
+	m = apply(t, m, sampleSystem(time.Unix(1, 0), 0))
+	m = apply(t, m, sampleSystem(time.Unix(2, 0), 50))
+
+	if !m.io.HasPrevious {
+		t.Fatal("IOReport HasPrevious = false, want true")
+	}
+
+	rate := m.io.GroupRates["exe:/opt/chrome/chrome"]
+	if rate.Read != 5000 || rate.Write != 2500 {
+		t.Errorf("chrome group rate = %+v, want 5000/2500 B/s", rate)
+	}
+
+	view := m.View()
+	if !strings.Contains(view, "I/O/s") {
+		t.Errorf("view lacks the I/O column header:\n%s", view)
+	}
+	if !strings.Contains(view, "K/s") {
+		t.Errorf("view lacks a compact I/O rate:\n%s", view)
 	}
 }
 

@@ -13,8 +13,10 @@ import (
 )
 
 type fakeSystem struct {
-	threads []domain.ThreadInfo
-	err     error
+	threads   []domain.ThreadInfo
+	memory    domain.MemoryDetail
+	err       error
+	memoryErr error
 }
 
 func (f fakeSystem) SystemSnapshot(context.Context) (domain.SystemSnapshot, error) {
@@ -23,6 +25,10 @@ func (f fakeSystem) SystemSnapshot(context.Context) (domain.SystemSnapshot, erro
 
 func (f fakeSystem) Threads(context.Context, domain.ProcessRef) ([]domain.ThreadInfo, error) {
 	return f.threads, f.err
+}
+
+func (f fakeSystem) Memory(context.Context, domain.ProcessRef) (domain.MemoryDetail, error) {
+	return f.memory, f.memoryErr
 }
 
 // sequenceSystem serves one thread sample per call, so a test can build a delta.
@@ -44,6 +50,10 @@ func (s *sequenceSystem) Threads(context.Context, domain.ProcessRef) ([]domain.T
 	s.calls++
 
 	return s.samples[index], nil
+}
+
+func (s *sequenceSystem) Memory(context.Context, domain.ProcessRef) (domain.MemoryDetail, error) {
+	return domain.MemoryDetail{}, nil
 }
 
 func sampleGroup() (domain.ProcessGroup, []domain.Process) {
@@ -145,6 +155,72 @@ func TestThreadCPUPercent(t *testing.T) {
 
 	if !strings.Contains(m.View(), "cpu 66.7%") {
 		t.Errorf("the thread percentage is missing:\n%s", m.View())
+	}
+}
+
+func TestProcessMemoryAndIO(t *testing.T) {
+	group, processes := sampleGroup()
+	processes[0].HasIO = true
+	processes[0].ReadBytes = 2 << 20
+	processes[0].WriteBytes = 1 << 20
+
+	system := fakeSystem{
+		threads: []domain.ThreadInfo{{TID: 100, Name: "chrome", State: domain.ProcessRunning, StartTicks: 10, CPUTicks: 100}},
+		memory: domain.MemoryDetail{
+			PSS:          700 << 10,
+			SharedClean:  100 << 10,
+			SharedDirty:  20 << 10,
+			PrivateClean: 500 << 10,
+			PrivateDirty: 80 << 10,
+			Swap:         32 << 10,
+		},
+	}
+
+	m := New(keymap.Default(), system)
+	m.SetBounds(0, 0, 80, 24)
+
+	cmd := m.SetData(Data{
+		Group: group, Process: processes[0], IsProcess: true, OK: true,
+		SnapshotAt: time.Unix(1, 0),
+		IO: domain.IOReport{
+			HasPrevious: true,
+			ProcessRates: map[domain.ProcessRef]domain.IORate{
+				processes[0].Ref(): {Read: 1 << 20, Write: 512 << 10},
+			},
+		},
+	})
+	if cmd == nil {
+		t.Fatal("SetData() did not return the detail command")
+	}
+
+	next, _ := m.Update(cmd())
+	m = next
+
+	view := m.View()
+	for _, want := range []string{"pss 700K", "privada 580K", "compartida 120K", "swap 32K", "lec 1.0 MiB/s", "esc 512 KiB/s", "total 2M/1M"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view lacks %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestProcessMemoryDenied(t *testing.T) {
+	group, processes := sampleGroup()
+
+	system := fakeSystem{memoryErr: domain.ErrPermissionDenied}
+	m := New(keymap.Default(), system)
+	m.SetBounds(0, 0, 80, 24)
+
+	cmd := m.SetData(Data{Group: group, Process: processes[0], IsProcess: true, OK: true})
+	if cmd == nil {
+		t.Fatal("SetData() did not return the detail command")
+	}
+
+	next, _ := m.Update(cmd())
+	m = next
+
+	if !strings.Contains(m.View(), "sin permisos para leer smaps_rollup") {
+		t.Errorf("view lacks the permission hint:\n%s", m.View())
 	}
 }
 
