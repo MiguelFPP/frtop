@@ -5,21 +5,25 @@ import (
 	"time"
 )
 
-// Process is one process that owns at least one socket of the snapshot.
+// Process is one process of the host.
 type Process struct {
-	PID       int
-	PPID      int
-	Name      string
-	Cmdline   string
-	User      string
-	RSS       uint64
-	Threads   int
-	StartedAt time.Time
-
-	// StartTicks is the kernel start time in clock ticks since boot. The PID
-	// alone is not a stable identity because the kernel recycles it; this value
-	// is checked again before a signal is sent.
-	StartTicks uint64
+	PID     int      `json:"pid"`
+	PPID    int      `json:"ppid"`
+	Name    string   `json:"name"`
+	Cmdline string   `json:"cmdline"`
+	Args    []string `json:"args,omitempty"`
+	User    string   `json:"user"`
+	// Exe is empty when /proc/<pid>/exe is not readable.
+	Exe          string       `json:"exe,omitempty"`
+	Cgroup       string       `json:"cgroup,omitempty"`
+	State        ProcessState `json:"state,omitempty"`
+	RSS          uint64       `json:"rss"`
+	Swap         uint64       `json:"swap"`
+	Threads      int          `json:"threads"`
+	StartedAt    time.Time    `json:"started_at"`
+	StartTicks   uint64       `json:"start_ticks"`
+	CPUTicks     uint64       `json:"cpu_ticks"`
+	KernelThread bool         `json:"kernel_thread,omitempty"`
 }
 
 // ProcessRef identifies one process instance from a snapshot. A PID is not

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MiguelFPP/frtop/internal/config"
+	"github.com/MiguelFPP/frtop/internal/domain"
 	"github.com/MiguelFPP/frtop/internal/tui/styles"
 )
 
@@ -125,6 +127,32 @@ func TestPrintConfigRejectsUnknownTheme(t *testing.T) {
 	var out bytes.Buffer
 	if err := printConfig(&out, config.Config{Theme: "nope"}); err == nil {
 		t.Error("printConfig must reject an unknown theme")
+	}
+}
+
+func TestPrintSystem(t *testing.T) {
+	var out bytes.Buffer
+
+	snapshot := domain.SystemSnapshot{
+		TakenAt: time.Unix(1, 0).UTC(),
+		Memory:  domain.MemoryStats{Total: 1024},
+		Processes: []domain.Process{
+			{PID: 7, Name: "demo"},
+		},
+	}
+
+	if err := printSystem(&out, snapshot); err != nil {
+		t.Fatalf("printSystem() error = %v", err)
+	}
+
+	for _, want := range []string{`"taken_at"`, `"memory"`, `"total": 1024`, `"pid": 7`, `"name": "demo"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("printSystem() no incluye %q:\n%s", want, out.String())
+		}
+	}
+
+	if err := printSystem(nil, snapshot); err != nil {
+		t.Errorf("printSystem(nil) error = %v", err)
 	}
 }
 

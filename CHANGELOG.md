@@ -7,6 +7,13 @@ proyecto usa [Versionado Semántico](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Núcleo de datos del sistema (F01): CPU global y por núcleo, memoria, todos los
+  procesos, hilos bajo demanda y agrupación por programa (ejecutable, intérprete,
+  ruta o nombre).
+- `--dump-system` para volcar el snapshot del sistema en JSON sin arrancar la TUI.
+
 ## [0.1.0] - 2026-12-02
 
 Base inicial de `frtop`, derivada de `tui-port` v0.2.0.

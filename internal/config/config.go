@@ -21,6 +21,7 @@ type Config struct {
 	ShowVersion    bool
 	ListThemes     bool
 	ListKeys       bool
+	DumpSystem     bool
 	InitConfig     bool
 	Force          bool
 	PrintConfig    bool
@@ -36,9 +37,10 @@ type Config struct {
 const Usage = `usage: frtop [flags]
 
 flags:
-  --version          print the version and exit
+  --version          imprime la versión y sale
   --list-themes      lista los temas disponibles y sale
   --list-keys        lista las acciones y sus teclas por defecto y sale
+  --dump-system      imprime un snapshot del sistema en JSON y sale
   --config FILE      archivo de configuración JSON, default: $XDG_CONFIG_HOME/frtop/config.json
   --theme NAME       tema de color, default: tokyonight-night
   --init-config      escribe un archivo de configuración base y sale
@@ -69,6 +71,7 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 	showVersion := flags.Bool("version", false, "muestra la versión y sale")
 	listThemes := flags.Bool("list-themes", false, "lista los temas disponibles y sale")
 	listKeys := flags.Bool("list-keys", false, "lista las acciones y sus teclas y sale")
+	dumpSystem := flags.Bool("dump-system", false, "imprime un snapshot del sistema en JSON y sale")
 	initConfig := flags.Bool("init-config", false, "escribe un archivo de configuración base y sale")
 	force := flags.Bool("force", false, "sobrescribe el archivo existente con --init-config")
 	printConfig := flags.Bool("print-config", false, "imprime la configuración resuelta y sale")
@@ -84,6 +87,10 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 	// The catalogs are static, so neither the file nor the other flags matter.
 	if *listThemes || *listKeys {
 		return Config{ListThemes: *listThemes, ListKeys: *listKeys}, nil
+	}
+	// The system dump is a diagnostic: it ignores the config file and the theme.
+	if *dumpSystem {
+		return Config{DumpSystem: true}, nil
 	}
 	if flags.NArg() > 0 {
 		return Config{}, fmt.Errorf("argumento no esperado %q", flags.Arg(0))
