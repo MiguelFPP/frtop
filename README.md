@@ -6,15 +6,16 @@ el monitor de puertos de `tui-port` v0.2.0: lista los puertos ocupados, el
 proceso que los posee, su memoria residente y permite terminarlo con una tecla.
 La interfaz funciona con teclado y ratón.
 
-Estado actual: **v0.1.0 (base inicial)**. Arquitectura hexagonal con MVU,
-adaptador Linux sobre `/proc`, tabla de puertos con detalle del socket y del
-proceso, pestañas, orden, filtro, señales con guardas e identidad verificada,
-saneamiento de la salida, configuración JSON, cuatro temas y chrome de tres
-filas. La suite, el entorno dockerizado y el CI están listos para construir
-encima.
+Estado actual: **v0.1.0 (base en evolución)**. Arquitectura hexagonal con MVU,
+adaptador Linux sobre `/proc`, vista de procesos agrupados por programa, tabla
+de puertos con detalle del socket y del proceso, pestañas, orden, filtro, señales
+con guardas e identidad verificada, saneamiento de la salida, configuración JSON,
+cuatro temas y chrome de tres filas. La suite, el entorno dockerizado y el CI
+están listos para construir encima.
 
-La fase F01 añade el núcleo de datos del sistema (CPU, memoria, todos los
-procesos e hilos agrupados por programa); la vista de procesos llegará en F02.
+La fase F01 añadió el núcleo de datos del sistema (CPU, memoria, todos los
+procesos e hilos agrupados por programa); la fase F02 añade la vista de procesos
+con grupos colapsados, árbol del padre, hilos bajo demanda y cabecera de CPU/RAM.
 
 ## Alcance de esta base
 
@@ -39,16 +40,26 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
   y status bar con totales, foco y atajos. Los paneles no dibujan marcos: se
   separan con un divisor de una celda y la selección ocupa la fila completa con
   el marcador `▏`.
+- **Vista de procesos (F02):** pestaña `1 Procesos` por defecto. Agrupa por
+  programa (ejecutable, intérprete, ruta o nombre), muestra CPU, RAM, swap e
+  hilos por grupo y despliega el árbol del padre solo al expandir el grupo. El
+  detalle enseña el árbol completo del grupo o los datos del proceso y sus
+  hilos. Tiene orden (`cpu` → `rss` → `nombre` → `procesos`) y filtro.
+- **Cabecera de sistema:** CPU global y por núcleo, load average, RAM
+  usada/disponible, caché y swap, actualizados con el mismo ticker de 1 s.
 - **Tabla de puertos:** una fila por socket con `PROTO`, `ENDPOINT`, `ESTADO`,
   `PROCESO` y `RSS`. El endpoint usa `*` para el comodín y corchetes para IPv6;
   cuando no cabe, se recorta por la izquierda para no perder el puerto.
-- **Pestañas:** `1 Listen`, `2 Conectadas` y `3 Todas` filtran el mismo snapshot
-  por actividad (`listen`, con peer, o todo), sin volver a leer `/proc`.
-- **Orden con `s`:** ciclo `puerto` → `rss` → `proceso` → `pid`, con
-  desempates estables por puerto, protocolo e inode.
-- **Filtro en vivo con `/`:** busca por puerto, proceso, pid, protocolo,
-  endpoint, estado y usuario, sin distinguir mayúsculas. `enter` conserva el
-  texto, `esc` lo limpia.
+- **Pestañas:** `1 Procesos` es la vista agrupada; `2 Listen`, `3 Conectadas` y
+  `4 Todas` filtran el snapshot de sockets por actividad (`listen`, con peer, o
+  todo), sin volver a leer `/proc`.
+- **Orden con `s`:** en puertos cicla `puerto` → `rss` → `proceso` → `pid`, con
+  desempates estables por puerto, protocolo e inode; en procesos cicla `cpu` →
+  `rss` → `nombre` → `procesos`.
+- **Filtro en vivo con `/`:** en puertos busca por puerto, proceso, pid,
+  protocolo, endpoint, estado y usuario; en procesos por programa, pid, usuario,
+  `exe` o cmdline. No distingue mayúsculas. `enter` conserva el texto, `esc` lo
+  limpia.
 - **Detalle:** sección `socket` (proto, local, remoto, estado, uid, inode),
   sección `proceso` (nombre, usuario, ppid, RSS, hilos, inicio con antigüedad y
   cmdline ajustada) y la lista completa de puertos del proceso, con el socket
@@ -56,7 +67,12 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
 - **Señales con una tecla:** `x` envía `SIGKILL` y `t` envía `SIGTERM`. El
   monitor rechaza `pid <= 0`, `pid 1` y su propio pid, exige que el socket tenga
   un proceso resuelto y vuelve a comprobar el `starttime` del kernel antes de
-  cada señal, así que un PID reciclado no recibe el disparo.
+  cada señal, así que un PID reciclado no recibe el disparo. En la vista de
+  procesos solo se permite sobre un proceso seleccionado; un grupo nunca envía
+  señales.
+- **Detalle de procesos:** al seleccionar un grupo se ve su árbol (raíz → hijos)
+  con CPU, RSS e hilos; al seleccionar un proceso, sus datos y la lista de hilos
+  leída bajo demanda.
 - **Salida saneada:** los nombres, usuarios, cmdlines, filtros, rutas y errores
   que vienen de `/proc` o de la configuración se neutralizan antes de
   renderizarse; una secuencia de control no llega a la terminal.
@@ -76,20 +92,24 @@ proceso). Desde ahí, `x` o `t` cierran el proceso.
 - **Escaneos acotados:** límites de dominio para sockets, procesos, descriptores
   por proceso, cmdline y tamaño de cada tabla de `/proc/net`.
 
-## Núcleo de sistema (F01)
+## Sistema y procesos (F01/F02)
 
-La capa de datos del sistema vive en `domain`, el puerto `ports.SystemService`
-y el adaptador `procfs`. Todavía no tiene vista propia: se inspecciona con
-`--dump-system`.
+La capa de datos vive en `domain`, el puerto `ports.SystemService` y el adaptador
+`procfs`. La vista de procesos la consume a través de `app.Model` y de los
+componentes `processtable` y `processdetail`; `--dump-system` sigue disponible
+para diagnosticar el snapshot en JSON.
 
 - CPU global y por núcleo desde `/proc/stat`, con porcentajes por delta entre
-  snapshots. Un núcleo saturado cuenta como 100 %.
+  snapshots. Un núcleo saturado cuenta como 100 %; un proceso o grupo puede
+  superar 100 % si usa varios núcleos.
 - Memoria desde `/proc/meminfo`: usada, disponible, caché, buffers y swap.
 - Todos los procesos del host, no solo los dueños de un socket, con estado,
   RSS, swap, hilos, `exe`, cgroup y ticks de CPU.
 - Agrupación por programa: ejecutable; para intérpretes (`node`, `python`,
   `java`, shells) el script o `.jar`; y fallback a ruta o nombre. Los hilos del
-  kernel se marcan y quedarán ocultos por defecto.
+  kernel se marcan y se ocultan en la tabla.
+- La tabla arranca con los grupos colapsados; `enter`/`space`/`right` expanden y
+  `left` contrae. El detalle muestra el árbol del padre o los datos del proceso.
 - Hilos bajo demanda del proceso seleccionado, con un tope de 2048.
 
 ```bash
@@ -160,7 +180,7 @@ frtop/
 │   ├── ports/                # MonitorService y SystemService
 │   └── tui/
 │       ├── app/              # modelo raíz, pestañas, layout, foco y ratón
-│       ├── components/       # porttable e inspector
+│       ├── components/       # porttable, inspector, processtable y processdetail
 │       ├── keymap/           # catálogo, parser de teclas y overrides
 │       ├── styles/           # catálogo de temas y tokens Lip Gloss
 │       └── textsafe/         # neutraliza controles y formato antes de renderizar
@@ -346,9 +366,10 @@ FRTOP_THEME=gruvbox-dark ./frtop
 ./frtop --config ~/.config/frtop/config.json
 ```
 
-Flujo típico: `1`/`2`/`3` para elegir la pestaña, `j`/`k` o el ratón para
-moverse, `/` para filtrar por puerto o proceso, `s` para ordenar por RSS y `x`
-o `t` sobre el proceso que se quiera cerrar.
+Flujo típico: `1` para la vista de procesos, `2`/`3`/`4` para los puertos,
+`enter` para desplegar un grupo, `j`/`k` o el ratón para moverse, `/` para
+filtrar, `s` para cambiar el orden y `x` o `t` sobre el proceso que se quiera
+cerrar.
 
 ### Flags
 
@@ -482,7 +503,7 @@ teclas efectivas.
 
 | Atajo | Acción |
 | :--- | :--- |
-| `1` / `2` / `3` | Pestaña `Listen`, `Conectadas` o `Todas` |
+| `1` / `2` / `3` / `4` | Pestaña `Procesos`, `Listen`, `Conectadas` o `Todas` |
 | clic en la pestaña | El mismo cambio que `1`/`2`/`3`; una pestaña activa no roba el foco |
 | `tab` / `shift+tab` | Alternar el foco entre la tabla y el detalle |
 | `f2` | Minimizar o mostrar el detalle |
@@ -491,6 +512,26 @@ teclas efectivas.
 | `,` | Ver la configuración (overlay read-only) |
 | `q` / `ctrl+c` | Salir |
 | `esc` | Cerrar la ayuda o la configuración |
+
+### Procesos
+
+| Atajo | Acción |
+| :--- | :--- |
+| `up` / `k`, `down` / `j` | Mover el cursor |
+| `pgup` / `pgdown` | Una página arriba y abajo |
+| `home` / `end` | Inicio y fin de la tabla |
+| `enter` / `space` | Expandir o contraer el grupo seleccionado |
+| `right` | Expandir el grupo |
+| `left` | Contraer el grupo |
+| `s` | Cambiar el orden (`cpu` → `rss` → `nombre` → `procesos`) |
+| `/` | Abrir el filtro |
+| `esc` | Limpiar el filtro |
+| `x` | Enviar `SIGKILL` al proceso seleccionado |
+| `t` | Enviar `SIGTERM` al proceso seleccionado |
+| `r` | Refrescar ahora |
+
+Un grupo nunca envía señales: hay que expandirlo y seleccionar uno de sus
+procesos.
 
 ### Tabla de puertos
 
@@ -545,10 +586,11 @@ teclas efectivas.
 Arquitectura **hexagonal (puertos y adaptadores)** para el I/O y **Elm
 Architecture (MVU)** para la TUI; `main` es el único composition root. El
 adaptador `procfs` lee `/proc` y resuelve el dueño de cada socket; la UI solo
-conoce `ports.MonitorService`. El snapshot de sistema usa `ports.SystemService`
-y de momento se consume con `--dump-system`. `Update`/`View` no hacen I/O: cada
-lectura y cada señal viaja en un `tea.Cmd` con `context.Context` que devuelve
-un mensaje tipado.
+conoce `ports.MonitorService` y `ports.SystemService`. La vista de procesos
+consume el snapshot de sistema a través de `app`; `--dump-system` sigue
+disponible para diagnosticarlo. `Update`/`View` no hacen I/O: cada lectura y
+cada señal viaja en un `tea.Cmd` con `context.Context` que devuelve un mensaje
+tipado.
 
 ```mermaid
 flowchart TB
@@ -557,10 +599,13 @@ flowchart TB
   M -->|"inyecta el adaptador"| L["internal/adapters/procfs<br/>Service (linux)"]
   A --> T["porttable.Model"]
   A --> I["inspector.Model"]
+  A --> PT["processtable.Model"]
+  A --> PD["processdetail.Model"]
   A --> K[keymap]
   A --> S[styles]
   T -->|"Snapshot(ctx) / Kill(ctx, ProcessRef, signal)"| P["ports.MonitorService"]
-  M -->|"--dump-system"| Y["ports.SystemService"]
+  PT -->|"SystemSnapshot(ctx) / Threads(ctx, ref)"| Y["ports.SystemService"]
+  M -->|"--dump-system"| Y
   L -.->|implementa| P
   O["procfs.Service (!linux)"] -.->|implementa| P
   L -.->|implementa| Y
@@ -640,6 +685,9 @@ la vía de merge, y el tag lo crea el usuario.
   límite, aunque hoy ninguna vista lo muestra.
 - **Sistema acotado:** 2048 hilos por proceso, 4096 grupos y 4 KiB de `cgroup`
   y de `exe`; el snapshot de sistema también propaga `Truncated`.
+- **Vista de procesos:** la agrupación por programa es heurística
+  (ejecutable/script/ruta/nombre); los hilos del kernel se ocultan y el detalle
+  de hilos muestra CPU acumulada, no un porcentaje por hilo.
 - **Solo Linux:** el resto de sistemas compilan y muestran `sistema no
   soportado`.
 

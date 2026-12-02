@@ -9,6 +9,12 @@ proyecto usa [Versionado Semántico](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Vista de procesos agrupados por programa (F02): pestaña `1 Procesos` por
+  defecto, grupos colapsados, expansión del árbol del padre, detalle del grupo o
+  del proceso, hilos bajo demanda, cabecera de CPU/RAM, orden, filtro y señales
+  solo sobre un proceso seleccionado.
+- Atajos `1` Procesos y `2`/`3`/`4` Listen/Conectadas/Todas; `enter`/`space`
+  expanden o contraen un grupo, `right` expande y `left` contrae.
 - Núcleo de datos del sistema (F01): CPU global y por núcleo, memoria, todos los
   procesos, hilos bajo demanda y agrupación por programa (ejecutable, intérprete,
   ruta o nombre).
